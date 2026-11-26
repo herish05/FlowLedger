@@ -1,0 +1,15 @@
+packages:
+  - apps/*
+  - packages/*
+  - e2e
+allowBuilds:
+  esbuild: true
+  '@swc/core': true
+  '@node-rs/argon2': true
+  msgpackr-extract: true
+  sharp: true
+  '@nestjs/core': false
+  unrs-resolver: false
+  '@tailwindcss/oxide': true
+minimumReleaseAgeExclude:
+  - '@types/node@22.20.7'

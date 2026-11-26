@@ -1,0 +1,12 @@
+node_modules
+dist
+.next
+.next-check/
+*.tsbuildinfo
+.env
+.env.local
+coverage
+.turbo
+next-env.d.ts
+.env.production
+apps/api/var/

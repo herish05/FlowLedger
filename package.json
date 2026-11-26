@@ -1,0 +1,20 @@
+{
+  "name": "flowledger",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build:packages": "pnpm --filter @flowledger/domain --filter @flowledger/contracts --filter @flowledger/database run build",
+    "build": "pnpm build:packages && pnpm -r --filter './apps/*' run build",
+    "typecheck": "pnpm -r run typecheck",
+    "test": "pnpm build:packages && pnpm -r run test",
+    "db:up": "docker compose up -d postgres redis",
+    "db:migrate": "pnpm --filter @flowledger/database run migrate",
+    "db:seed": "pnpm --filter @flowledger/database run seed",
+    "dev:api": "pnpm --filter @flowledger/api run dev",
+    "dev:web": "pnpm --filter @flowledger/web run dev",
+    "dev:worker": "pnpm --filter @flowledger/worker run dev",
+    "e2e": "pnpm --filter @flowledger/e2e e2e"
+  }
+}
