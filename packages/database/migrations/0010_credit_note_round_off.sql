@@ -1,0 +1,3 @@
+ALTER TABLE "credit_notes" DROP CONSTRAINT "credit_notes_totals";--> statement-breakpoint
+ALTER TABLE "credit_notes" ADD COLUMN "round_off_paise" bigint DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "credit_notes" ADD CONSTRAINT "credit_notes_totals" CHECK ("credit_notes"."taxable_paise" + "credit_notes"."cgst_paise" + "credit_notes"."sgst_paise" + "credit_notes"."igst_paise" + "credit_notes"."round_off_paise" = "credit_notes"."total_paise");
