@@ -1,0 +1,107 @@
+# Single-server production deployment (small launch). For scale, move Postgres and Redis to managed
+# services and run api/worker/web on a container platform; the images are the same.
+#
+#   cp deployment/.env.production.example deployment/.env.production   # fill in every value
+#   docker compose -f deployment/docker-compose.prod.yml --env-file deployment/.env.production up -d --build
+#
+name: flowledger
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: flowledger_owner
+      POSTGRES_PASSWORD: ${POSTGRES_OWNER_PASSWORD:?set POSTGRES_OWNER_PASSWORD}
+      POSTGRES_DB: flowledger
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?set APP_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres-init.prod.sh:/docker-entrypoint-initdb.d/00-init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U flowledger_owner -d flowledger"]
+      interval: 5s
+      retries: 20
+    # Not published: only reachable from the other containers.
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD}"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep PONG"]
+      interval: 5s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+
+  migrate:
+    build: { context: ../.., dockerfile: infrastructure/docker/Dockerfile, target: migrate }
+    environment:
+      DATABASE_OWNER_URL: postgres://flowledger_owner:${POSTGRES_OWNER_PASSWORD}@postgres:5432/flowledger
+    depends_on: { postgres: { condition: service_healthy } }
+    restart: "no"
+
+  api:
+    build: { context: ../.., dockerfile: infrastructure/docker/Dockerfile, target: api }
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      API_PORT: 4000
+      DATABASE_URL: postgres://flowledger_app:${APP_DB_PASSWORD}@postgres:5432/flowledger
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET}
+      MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?set MFA_ENCRYPTION_KEY}
+      COOKIE_SECURE: "true"
+      WEB_ORIGIN: https://${APP_DOMAIN:?set APP_DOMAIN}
+      PUBLIC_APP_URL: https://${APP_DOMAIN}
+      MESSAGING_PROVIDER: mock
+      MESSAGING_WEBHOOK_SECRET: ${MESSAGING_WEBHOOK_SECRET:-}
+      SPEECH_PROVIDER: ${SPEECH_PROVIDER:-none}
+      ASSISTANT_PROVIDER: ${ASSISTANT_PROVIDER:-none}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OCR_PROVIDER: ${OCR_PROVIDER:-none}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      STORAGE_DIR: /app/var/uploads
+    volumes:
+      - uploads:/app/var/uploads
+    depends_on:
+      postgres: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+
+  worker:
+    build: { context: ../.., dockerfile: infrastructure/docker/Dockerfile, target: worker }
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://flowledger_app:${APP_DB_PASSWORD}@postgres:5432/flowledger
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      PUBLIC_APP_URL: https://${APP_DOMAIN}
+    depends_on:
+      redis: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+
+  web:
+    build: { context: ../.., dockerfile: infrastructure/docker/Dockerfile.web }
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      # The browser calls the API on the same origin (/api/*), routed by Caddy.
+      API_INTERNAL_URL: http://api:4000
+    depends_on: [api]
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+    depends_on: [api, web]
+
+volumes:
+  uploads:
+  pgdata:
+  redisdata:
+  caddydata:

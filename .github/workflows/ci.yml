@@ -1,0 +1,93 @@
+# Not yet executed on GitHub (the project has no remote yet). Every step runs locally as documented in README.
+name: ci
+on: [push, pull_request]
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: flowledger_owner
+          POSTGRES_PASSWORD: flowledger_owner_dev
+          POSTGRES_DB: flowledger
+        ports: ['55432:5432']
+        options: >-
+          --health-cmd "pg_isready -U flowledger_owner" --health-interval 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ['56379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 12 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - name: Create app role and test database
+        run: psql postgres://flowledger_owner:flowledger_owner_dev@localhost:55432/flowledger -f infrastructure/docker/postgres-init.sql
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - name: OpenAPI spec is up to date
+        run: |
+          pnpm --filter @flowledger/api build
+          (cd apps/api && node dist/scripts/export-openapi.js)
+          git diff --exit-code docs/api/openapi.json
+      - run: pnpm --filter @flowledger/web build
+      - name: Backup and restore drill
+        run: bash scripts/backup-restore-check.sh
+
+  e2e:
+    runs-on: ubuntu-24.04
+    needs: test
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: flowledger_owner, POSTGRES_PASSWORD: flowledger_owner_dev, POSTGRES_DB: flowledger }
+        ports: ['55432:5432']
+        options: --health-cmd "pg_isready -U flowledger_owner" --health-interval 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ['56379:6379']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 12 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: pnpm }
+      - run: psql postgres://flowledger_owner:flowledger_owner_dev@localhost:55432/flowledger -f infrastructure/docker/postgres-init.sql
+      - run: pnpm install --frozen-lockfile
+      # Development mode: the mock messaging provider logs SMS bodies, which the portal test reads for the OTP.
+      - run: cp .env.example .env && printf 'PAYMENT_PROVIDER=mock\nNODE_ENV=development\n' >> .env
+      - run: pnpm build && pnpm db:migrate
+      - name: Start API and web
+        run: |
+          set -a; . ./.env; set +a
+          (cd apps/api && node dist/main.js > /tmp/api.log 2>&1 &)
+          # The web build is a standalone server; it needs its static assets beside it.
+          cp -r apps/web/.next/static apps/web/.next/standalone/apps/web/.next/static
+          (PORT=3000 node apps/web/.next/standalone/apps/web/server.js > /tmp/web.log 2>&1 &)
+          for i in $(seq 1 60); do curl -sf localhost:3000/login >/dev/null && curl -sf localhost:4000/api/v1/health >/dev/null && break; sleep 2; done
+      - run: E2E_API_LOG=/tmp/api.log pnpm e2e
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: e2e-results, path: e2e/test-results }
+
+  images:
+    runs-on: ubuntu-24.04
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build production images
+        run: |
+          for target in api worker migrate; do
+            docker build -f infrastructure/docker/Dockerfile --target "$target" -t "flowledger-$target:${{ github.sha }}" .
+          done
+          docker build -f infrastructure/docker/Dockerfile.web -t "flowledger-web:${{ github.sha }}" .

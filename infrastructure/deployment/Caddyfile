@@ -1,0 +1,18 @@
+# Automatic HTTPS (Let's Encrypt) for APP_DOMAIN. API and web share one origin, so auth cookies stay first-party.
+{$APP_DOMAIN} {
+	encode zstd gzip
+	@api path /api/*
+	handle @api {
+		reverse_proxy api:4000
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	request_body {
+		max_size 5MB
+	}
+}
