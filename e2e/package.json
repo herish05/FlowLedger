@@ -1,0 +1,14 @@
+{
+  "name": "@flowledger/e2e",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "e2e": "playwright test",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.56.1",
+    "@types/node": "22.20.7",
+    "typescript": "5.9.3"
+  }
+}
