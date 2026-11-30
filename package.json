@@ -5,9 +5,9 @@
     "node": ">=22"
   },
   "scripts": {
-    "build:packages": "pnpm --filter @flowledger/domain --filter @flowledger/contracts --filter @flowledger/database run build",
+    "build:packages": "pnpm --filter @flowledger/domain --filter @flowledger/contracts --filter @flowledger/database --filter @flowledger/messaging run build",
     "build": "pnpm build:packages && pnpm -r --filter './apps/*' run build",
-    "typecheck": "pnpm -r run typecheck",
+    "typecheck": "pnpm build:packages && pnpm -r run typecheck",
     "test": "pnpm build:packages && pnpm -r run test",
     "db:up": "docker compose up -d postgres redis",
     "db:migrate": "pnpm --filter @flowledger/database run migrate",
