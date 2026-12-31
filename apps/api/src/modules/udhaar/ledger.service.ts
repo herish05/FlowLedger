@@ -9,6 +9,8 @@ import {
   paymentAllocations,
   payments,
   sales,
+  reopenPromisesFor,
+  reevaluatePromises,
   type SystemAccountCode,
   type TenantTx,
 } from '@flowledger/database';
@@ -23,11 +25,12 @@ import {
   type Paise,
 } from '@flowledger/domain';
 import { AuditService } from '../../common/audit';
-import { invalidState, notFound } from '../../common/errors';
+import { AppError, invalidState, notFound } from '../../common/errors';
 import { JournalService, ReferenceService } from '../../common/journal';
 import type { OrgContext } from '../../common/request-context';
 
 export type CreditTxRow = typeof creditTransactions.$inferSelect;
+export type PaymentRow = typeof payments.$inferSelect;
 export type CustomerRow = typeof customers.$inferSelect;
 
 export interface PostDebitInput {
@@ -63,6 +66,13 @@ export class LedgerService {
 
   today(ctx: Pick<OrgContext, 'timezone'>): LocalDate {
     return localDateInZone(new Date(), ctx.timezone);
+  }
+
+  /** Money is recorded when it moves: a business date can be in the past, never in the future. */
+  businessDate(ctx: Pick<OrgContext, 'timezone'>, given: LocalDate | undefined): LocalDate {
+    const today = this.today(ctx);
+    if (given && given > today) throw new AppError('VALIDATION_FAILED', 422, 'The date cannot be in the future');
+    return given ?? today;
   }
 
   /** SELECT … FOR UPDATE on the customer: the serialization point for all of its money movements. */
@@ -148,6 +158,8 @@ export class LedgerService {
    * Reverse a posted debit entry: void its allocations (returning that money to the payments'
    * unapplied pool), mark it reversed, post an equal and opposite reversal entry, then re-apply
    * any freed money to other open entries. The original remains in the ledger for audit.
+   * The reversal carries the original's date, so the month it was wrongly in adds up to the truth;
+   * `created_at` still records when the correction was made.
    */
   async reverseEntry(
     tx: TenantTx,
@@ -156,6 +168,7 @@ export class LedgerService {
     reason: string,
   ): Promise<{ reversal: CreditTxRow; releasedPaise: Paise }> {
     if (entry.kind === 'reversal') throw invalidState('A reversal entry cannot itself be reversed');
+    if (entry.kind === 'payment_reversal') throw invalidState('An undone payment cannot be brought back. Record the payment again instead.');
     if (entry.status !== 'posted') throw invalidState('This entry has already been reversed');
     // Invoice-backed entries change only through credit notes, so the invoice, its GST and the
     // customer ledger can never disagree.
@@ -166,6 +179,8 @@ export class LedgerService {
     if (invoice) {
       throw invalidState(`This entry is invoice ${invoice.invoiceNumber}. Issue a credit note for returns or corrections instead.`);
     }
+
+    await this.assertNoDiscount(tx, entry.id);
 
     const active = await tx
       .select()
@@ -189,8 +204,7 @@ export class LedgerService {
       .set({ status: 'reversed', ackStatus: 'corrected' })
       .where(eq(creditTransactions.id, entry.id));
 
-    const date = this.today(ctx);
-    const reversalDate = date < entry.transactionDate ? entry.transactionDate : date;
+    const reversalDate = entry.transactionDate;
     const ref = await this.refs.next(tx, ctx.orgId, 'REV', reversalDate);
     const [reversal] = await tx
       .insert(creditTransactions)
@@ -210,17 +224,13 @@ export class LedgerService {
       .returning();
     if (!reversal) throw new Error('Failed to insert reversal');
 
-    const journalId = await this.journal.post(tx, {
+    const journalId = await this.journal.postReversalOf(tx, entry.journalEntryId, {
       orgId: ctx.orgId,
       date: reversalDate,
       description: `${ref} reverses ${entry.reference}`,
-      sourceType: 'credit_transaction',
+      sourceType: entry.kind === 'refund' ? 'refund' : 'credit_transaction',
       sourceId: reversal.id,
       userId: ctx.userId,
-      lines: [
-        { account: entry.kind === 'udhaar' ? '4000' : '3000', debit: entry.amountPaise },
-        { account: '1100', customerId: entry.customerId, credit: entry.amountPaise },
-      ],
     });
     await tx.update(creditTransactions).set({ journalEntryId: journalId }).where(eq(creditTransactions.id, reversal.id));
 
@@ -228,7 +238,7 @@ export class LedgerService {
       orgId: ctx.orgId,
       actorType: 'user',
       actorUserId: ctx.userId,
-      action: 'udhaar.reversed',
+      action: entry.kind === 'refund' ? 'payment.refund_undone' : 'udhaar.reversed',
       entityType: 'credit_transaction',
       entityId: entry.id,
       summary: `Reversed ${entry.reference} (${formatINR(entry.amountPaise)}) with ${ref}`,
@@ -238,6 +248,127 @@ export class LedgerService {
     await this.applyUnapplied(tx, ctx, entry.customerId);
     await this.touchCustomer(tx, ctx.orgId, entry.customerId);
     return { reversal: { ...reversal, journalEntryId: journalId }, releasedPaise: released };
+  }
+
+  /** A discount belongs to the entry it was given on; changing the entry under it would turn the discount into money. */
+  async assertNoDiscount(tx: TenantTx, creditTransactionId: string): Promise<void> {
+    const [d] = await tx
+      .select({ reference: payments.reference })
+      .from(paymentAllocations)
+      .innerJoin(payments, eq(payments.id, paymentAllocations.paymentId))
+      .where(and(eq(paymentAllocations.creditTransactionId, creditTransactionId), isNull(paymentAllocations.voidedAt), eq(payments.method, 'waiver')));
+    if (d) throw invalidState(`A discount (${d.reference}) was given on this entry. Undo the discount first.`);
+  }
+
+  /**
+   * Undo a payment or a discount. What it had settled opens again, the row stays and is marked, and an equal debit
+   * entry takes its money out of the balance. Other advance money then settles what opened up.
+   */
+  async reversePayment(tx: TenantTx, ctx: OrgContext, payment: PaymentRow, reason: string, date: LocalDate): Promise<CreditTxRow> {
+    if (payment.method === 'credit_note') throw invalidState('This is a credit note for returned goods, not a payment.');
+    if (payment.reversedAt) throw invalidState('This has already been undone');
+    const discount = payment.method === 'waiver';
+    const now = new Date();
+    await tx
+      .update(paymentAllocations)
+      .set({ voidedAt: now, voidReason: `${payment.reference} undone: ${reason}`.slice(0, 500) })
+      .where(and(eq(paymentAllocations.paymentId, payment.id), isNull(paymentAllocations.voidedAt)));
+    await tx
+      .update(payments)
+      .set({ reversedAt: now, reversedBy: ctx.userId, reversalReason: reason, unappliedPaise: 0 })
+      .where(eq(payments.id, payment.id));
+
+    const reference = await this.refs.next(tx, ctx.orgId, 'PRV', date);
+    const [entry] = await tx
+      .insert(creditTransactions)
+      .values({
+        orgId: ctx.orgId,
+        customerId: payment.customerId,
+        reference,
+        kind: 'payment_reversal',
+        amountPaise: payment.amountPaise,
+        transactionDate: date,
+        description: `${discount ? 'Discount' : 'Payment'} ${payment.reference} undone: ${reason}`.slice(0, 200),
+        reversesPaymentId: payment.id,
+        ackStatus: 'cancelled',
+        createdBy: ctx.userId,
+      })
+      .returning();
+    if (!entry) throw new Error('Failed to insert payment reversal');
+    await this.insertAllocations(tx, ctx, payment.id, [{ itemId: entry.id, amount: payment.amountPaise }]);
+    const journalEntryId = await this.journal.postReversalOf(tx, payment.journalEntryId, {
+      orgId: ctx.orgId,
+      date,
+      description: `${reference} undoes ${payment.reference}`,
+      sourceType: discount ? 'discount' : 'payment_reversal',
+      sourceId: entry.id,
+      userId: ctx.userId,
+    });
+    await tx.update(creditTransactions).set({ journalEntryId }).where(eq(creditTransactions.id, entry.id));
+
+    await this.applyUnapplied(tx, ctx, payment.customerId);
+    if (!discount) await reopenPromisesFor(tx, ctx.orgId, payment);
+    await reevaluatePromises(tx, ctx.orgId, payment.customerId, this.today(ctx));
+    await this.touchCustomer(tx, ctx.orgId, payment.customerId);
+    return { ...entry, journalEntryId };
+  }
+
+  /** Give advance money back. It is taken from the oldest advance first and can never exceed what is held. */
+  async refundAdvance(
+    tx: TenantTx,
+    ctx: OrgContext,
+    input: { customerId: string; amount: Paise; method: NonNullable<CreditTxRow['settlementMethod']>; date: LocalDate; externalReference?: string | null; notes?: string | null },
+  ): Promise<CreditTxRow> {
+    const held = await tx
+      .select()
+      .from(payments)
+      .where(and(eq(payments.orgId, ctx.orgId), eq(payments.customerId, input.customerId), gt(payments.unappliedPaise, 0)))
+      .orderBy(asc(payments.paymentDate), asc(payments.createdAt));
+    const available = held.reduce((s, p) => s + p.unappliedPaise, 0);
+    if (input.amount > available) {
+      throw invalidState(available > 0 ? `You hold only ${formatINR(available)} in advance for this customer` : 'You hold no advance for this customer');
+    }
+    const reference = await this.refs.next(tx, ctx.orgId, 'RFD', input.date);
+    const [entry] = await tx
+      .insert(creditTransactions)
+      .values({
+        orgId: ctx.orgId,
+        customerId: input.customerId,
+        reference,
+        kind: 'refund',
+        settlementMethod: input.method,
+        amountPaise: input.amount,
+        transactionDate: input.date,
+        description: `Advance returned (${input.method.replace('_', ' ').toUpperCase()}${input.externalReference ? `, ref ${input.externalReference}` : ''})`,
+        notes: input.notes ?? null,
+        ackStatus: 'cancelled',
+        createdBy: ctx.userId,
+      })
+      .returning();
+    if (!entry) throw new Error('Failed to insert refund');
+    let left = input.amount;
+    for (const p of held) {
+      const take = Math.min(left, p.unappliedPaise);
+      if (take <= 0) break;
+      await this.insertAllocations(tx, ctx, p.id, [{ itemId: entry.id, amount: take }]);
+      await tx.update(payments).set({ unappliedPaise: p.unappliedPaise - take }).where(eq(payments.id, p.id));
+      left -= take;
+    }
+    const journalEntryId = await this.journal.post(tx, {
+      orgId: ctx.orgId,
+      date: input.date,
+      description: `${reference} advance returned`,
+      sourceType: 'refund',
+      sourceId: entry.id,
+      userId: ctx.userId,
+      lines: [
+        { account: '1100', customerId: input.customerId, debit: input.amount },
+        { account: input.method === 'cash' ? '1000' : '1010', credit: input.amount },
+      ],
+    });
+    await tx.update(creditTransactions).set({ journalEntryId }).where(eq(creditTransactions.id, entry.id));
+    await this.touchCustomer(tx, ctx.orgId, input.customerId);
+    return { ...entry, journalEntryId };
   }
 
   /** Apply unapplied payment money (oldest payment first) to open entries, FIFO. */

@@ -145,7 +145,7 @@ export class ReportsService {
         select c.id, c.name, c.phone,
           (coalesce((select sum(case when kind = 'reversal' then -amount_paise else amount_paise end) from credit_transactions where customer_id = c.id), 0)
            - coalesce((select sum(amount_paise) from payments where customer_id = c.id and verification_status = 'verified'), 0)) as balance,
-          (select max(payment_date) from payments where customer_id = c.id and verification_status = 'verified' and method <> 'credit_note') as last_payment,
+          (select max(payment_date) from payments where customer_id = c.id and verification_status = 'verified' and reversed_at is null and method not in ('credit_note', 'waiver')) as last_payment,
           (select count(*) from payment_promises where customer_id = c.id and status = 'missed') as missed,
           (select count(*) from customer_disputes where customer_id = c.id and status in ('open', 'under_review')) as disputes
         from customers c where c.org_id = ${ctx.orgId} and c.archived_at is null`);
@@ -216,20 +216,19 @@ export class ReportsService {
   collections(ctx: OrgContext, q: { from?: string; to?: string }): Promise<CollectionsReportDto> {
     const { from, to } = this.range(ctx, q);
     return this.db.tx(ctx, async (tx) => {
-      const base = sql`from payments p where p.org_id = ${ctx.orgId} and p.verification_status = 'verified'
-        and p.method <> 'credit_note' and p.payment_date between ${from} and ${to}`;
+      // Money received less money that went back, each on its own day; only real payments are counted as payments.
+      const base = sql`from customer_collections p where p.org_id = ${ctx.orgId} and p.collected_on between ${from} and ${to}`;
       const byMethod = await tx.execute<Record<string, string>>(
-        sql`select p.method, sum(p.amount_paise) as amount, count(*) as cnt ${base} group by p.method order by sum(p.amount_paise) desc`,
+        sql`select p.method, sum(p.amount_paise) as amount, count(*) filter (where p.entry = 'payment') as cnt ${base} group by p.method order by sum(p.amount_paise) desc`,
       );
       const byDay = await tx.execute<Record<string, string>>(
-        sql`select p.payment_date::text as d, sum(p.amount_paise) as amount, count(*) as cnt ${base} group by p.payment_date order by p.payment_date`,
+        sql`select p.collected_on::text as d, sum(p.amount_paise) as amount, count(*) filter (where p.entry = 'payment') as cnt ${base} group by p.collected_on order by p.collected_on`,
       );
       const recent = await tx.execute<Record<string, string>>(sql`
-        select p.id, p.reference, c.name, p.amount_paise, p.method, p.payment_date::text as d
-        from payments p join customers c on c.id = p.customer_id
-        where p.org_id = ${ctx.orgId} and p.verification_status = 'verified' and p.method <> 'credit_note'
-          and p.payment_date between ${from} and ${to}
-        order by p.payment_date desc, p.created_at desc limit 25`);
+        select p.source_id as id, p.reference, c.name, p.amount_paise, p.method, p.collected_on::text as d
+        from customer_collections p join customers c on c.id = p.customer_id
+        where p.org_id = ${ctx.orgId} and p.collected_on between ${from} and ${to}
+        order by p.collected_on desc, p.created_at desc limit 25`);
       const methods = byMethod.rows.map((r) => ({ method: r.method!, amountPaise: n(r.amount), count: n(r.cnt) }));
       return {
         from,
@@ -271,7 +270,7 @@ export class ReportsService {
           (select count(*) from credit_notes where org_id = ${org} and note_date between ${from} and ${to} and cost_paise is null) as notes_without_cost,
           coalesce((select sum(cost_paise) from sales where org_id = ${org} and sale_date between ${from} and ${to}), 0) as cost,
           coalesce((select sum(cost_paise) from credit_notes where org_id = ${org} and note_date between ${from} and ${to}), 0) as returns_cost,
-          coalesce((select sum(ct.amount_paise) from credit_transactions ct where ct.org_id = ${org} and ct.kind = 'udhaar'
+          coalesce((select sum(ct.amount_paise) from credit_transactions ct where ct.org_id = ${org} and ct.kind = 'udhaar' and ct.status = 'posted'
             and ct.transaction_date between ${from} and ${to}
             and not exists (select 1 from sales x where x.credit_transaction_id = ct.id)), 0) as udhaar_without_invoice`);
 
@@ -308,12 +307,12 @@ export class ReportsService {
            - coalesce((select sum(amount_paise) from payments where org_id = ${org} and verification_status = 'verified' and payment_date <= ${date}), 0))`;
       const flows = await one(sql`
         select ${arAt(addDays(from, -1))} as opening_ar, ${arAt(to)} as closing_ar,
-          coalesce((select sum(amount_paise) from credit_transactions where org_id = ${org} and kind in ('udhaar', 'opening_balance')
+          coalesce((select sum(amount_paise) from credit_transactions where org_id = ${org} and kind in ('udhaar', 'opening_balance') and status = 'posted'
             and transaction_date between ${from} and ${to}), 0) as credit_given,
-          coalesce((select sum(amount_paise) from credit_transactions where org_id = ${org} and kind = 'udhaar'
+          coalesce((select sum(amount_paise) from credit_transactions where org_id = ${org} and kind = 'udhaar' and status = 'posted'
             and transaction_date between ${from} and ${to}), 0) as credit_sales,
-          coalesce((select sum(amount_paise) from payments where org_id = ${org} and verification_status = 'verified'
-            and method <> 'credit_note' and payment_date between ${from} and ${to}), 0) as collected`);
+          coalesce((select sum(amount_paise) from customer_collections where org_id = ${org}
+            and collected_on between ${from} and ${to}), 0) as collected`);
 
       const ap = await one(sql`
         select

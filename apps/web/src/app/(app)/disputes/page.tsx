@@ -63,7 +63,7 @@ function DisputesList() {
                     <span className="min-w-0">
                       <span className="block font-medium">{d.customerName} · {DISPUTE_REASON_LABELS[d.reason]}</span>
                       <span className="block truncate text-sm text-muted">{d.messages[0]?.message}</span>
-                      <span className="block text-xs text-subtle">{disputeSubject(d)} · {dateTime(d.createdAt)} · raised by {d.raisedBy}</span>
+                      <span className="block text-xs text-subtle">{disputeSubject(d)} · {dateTime(d.createdAt)} · {t('raised by {name}', { name: tx(d.raisedBy) })}</span>
                     </span>
                     <DisputeBadge status={d.status} />
                   </button>
@@ -130,7 +130,7 @@ function DisputeDetail({ id }: { id: string }) {
               </li>
             ))}
           </ol>
-          {d.resolutionNote ? <p className="rounded-lg bg-navy-50 px-3 py-2 text-sm">Resolution: {d.resolutionNote}</p> : null}
+          {d.resolutionNote ? <p className="rounded-lg bg-navy-50 px-3 py-2 text-sm">{t('Resolution: {note}', { note: d.resolutionNote })}</p> : null}
           {isOpen && can('disputes.comment') ? (
             <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); if (message.trim()) comment.mutate(); }}>
               <label htmlFor="dispute-msg" className="text-sm font-medium">{t('Add a note')}</label>
@@ -187,10 +187,10 @@ function DisputeDetail({ id }: { id: string }) {
             onOpenChange={setConfirm}
             title={resolution === 'corrected' ? t('Correct this entry?') : d.creditTransactionId ? t('Keep the entry as recorded?') : t('Close this query?')}
             description={resolution === 'corrected'
-              ? `${disputeSubject(d)} will be reversed${replacementPaise ? ` and replaced with ${inr(replacementPaise)}` : ''}.`
+              ? replacementPaise ? t('{entry} will be reversed and replaced with {amount}.', { entry: disputeSubject(d), amount: inr(replacementPaise) }) : t('{entry} will be reversed.', { entry: disputeSubject(d) })
               : d.creditTransactionId
-                ? `${disputeSubject(d)} stays as recorded. The dispute is closed.`
-                : `${disputeSubject(d)} stays as generated. The query is closed.`}
+                ? t('{entry} stays as recorded. The dispute is closed.', { entry: disputeSubject(d) })
+                : t('{entry} stays as generated. The query is closed.', { entry: disputeSubject(d) })}
             confirmLabel={resolution === 'corrected' ? t('Correct entry') : d.creditTransactionId ? t('Keep entry') : t('Close query')}
             danger={resolution === 'corrected'}
             loading={resolve.isPending}

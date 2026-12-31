@@ -9,7 +9,7 @@ import { t } from '@/lib/i18n/translate';
 
 export default function NewSalePage() {
   const { can } = useOrg();
-  if (!can('sales.create')) return <NoAccess what="sales" />;
+  if (!can('sales.create')) return <NoAccess />;
   return (
     <div>
       {can('sales.read') ? (

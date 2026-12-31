@@ -12,10 +12,10 @@ import {
   disputeMessages,
   notificationLogs,
   organizations,
-  payments,
+  loadLedgerEntries,
   type TenantTx,
 } from '@flowledger/database';
-import { buildStatement, formatINR, renderTemplate, type LedgerEntry } from '@flowledger/domain';
+import { buildStatement, formatINR, renderTemplate } from '@flowledger/domain';
 import type { MessagingProvider } from '@flowledger/messaging';
 import { AuditService } from '../../common/audit';
 import { APP_CONFIG, type AppConfig } from '../../common/config';
@@ -55,7 +55,7 @@ export class AcknowledgementsService {
       .where(and(eq(creditTransactions.orgId, orgId), eq(creditTransactions.id, id)))
       .for('update');
     if (!entry) throw notFound('Entry');
-    if (entry.kind === 'reversal' || entry.status !== 'posted') {
+    if ((entry.kind !== 'udhaar' && entry.kind !== 'opening_balance') || entry.status !== 'posted') {
       throw invalidState('Only active udhaar entries can be acknowledged');
     }
     return entry;
@@ -157,6 +157,7 @@ export class AcknowledgementsService {
 
   /** Send a one-time code to the customer's phone. The customer reads it back at the counter. */
   async sendOtp(ctx: OrgContext, entryId: string): Promise<{ ackId: string; sentTo: string; expiresAt: string }> {
+    if (!this.messaging.supports('sms')) throw invalidState('Codes by SMS are not available yet. Share the confirmation link or show the QR code instead.');
     const prepared = await this.db.tx(ctx, async (tx) => {
       const entry = await this.loadAckable(tx, ctx.orgId, entryId);
       if (!AWAITING.has(entry.ackStatus)) throw invalidState(`Entry is ${entry.ackStatus.replace(/_/g, ' ')}, not pending`);
@@ -416,33 +417,7 @@ export class AcknowledgementsService {
         .orderBy(creditTransactionItems.lineNo);
 
       // Previous balance = running balance just before this entry; current = latest balance.
-      const txs = await tx.select().from(creditTransactions).where(eq(creditTransactions.customerId, entry.customerId));
-      const pays = await tx
-        .select()
-        .from(payments)
-        .where(and(eq(payments.customerId, entry.customerId), eq(payments.verificationStatus, 'verified')));
-      const ledger: LedgerEntry[] = [
-        ...txs.map((t) => ({
-          id: t.id,
-          kind: t.kind,
-          date: t.transactionDate,
-          createdAt: t.createdAt.toISOString(),
-          reference: t.reference,
-          description: '',
-          amount: t.amountPaise,
-        })),
-        ...pays.map((p) => ({
-          id: p.id,
-          // Sales credit notes reduce the balance as adjustments, not as money received.
-          kind: p.method === 'credit_note' ? ('reversal' as const) : ('payment' as const),
-          date: p.paymentDate,
-          createdAt: p.createdAt.toISOString(),
-          reference: p.reference,
-          description: '',
-          amount: p.amountPaise,
-        })),
-      ];
-      const { rows, totals } = buildStatement(ledger);
+      const { rows, totals } = buildStatement(await loadLedgerEntries(tx, orgId, entry.customerId));
       const row = rows.find((r) => r.id === entry.id);
       const previous = row ? row.balance - row.debit : 0;
 

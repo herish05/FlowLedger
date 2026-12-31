@@ -52,11 +52,11 @@ function PayablesView() {
         <div className="grid grid-cols-2 gap-px bg-line md:grid-cols-4">
           <div className="col-span-2 bg-surface p-5 md:col-span-1">
             {summary.data ? (
-              <Stat label={t('You owe suppliers')} value={inr(summary.data.totalPayablePaise)} sub={`${summary.data.suppliersWithBalance} ${summary.data.suppliersWithBalance === 1 ? 'supplier' : 'suppliers'}`} />
+              <Stat label={t('You owe suppliers')} value={inr(summary.data.totalPayablePaise)} sub={t('Suppliers: {n}', { n: summary.data.suppliersWithBalance })} />
             ) : <Skeleton className="h-14" />}
           </div>
           <div className="bg-surface p-4 sm:p-5">
-            {summary.data ? <Stat label={t('Overdue')} tone={summary.data.overduePaise > 0 ? 'danger' : 'default'} value={inr(summary.data.overduePaise)} sub="past the due date" /> : <Skeleton className="h-14" />}
+            {summary.data ? <Stat label={t('Overdue')} tone={summary.data.overduePaise > 0 ? 'danger' : 'default'} value={inr(summary.data.overduePaise)} sub={t('past the due date')} /> : <Skeleton className="h-14" />}
           </div>
           <div className="bg-surface p-4 sm:p-5">
             {summary.data ? <Stat label={t('Due in next 7 days')} tone={summary.data.dueNext7DaysPaise > 0 ? 'pending' : 'default'} value={inr(summary.data.dueNext7DaysPaise)} /> : <Skeleton className="h-14" />}
@@ -164,13 +164,13 @@ function BillsList({
                   <span className="min-w-0">
                     <span className={cn('block truncate font-medium', b.status === 'reversed' && 'text-muted line-through')}>{b.supplierName}</span>
                     <span className="block truncate text-xs text-muted">
-                      {b.billNumber ? `Bill ${b.billNumber} · ` : ''}{b.reference} · {date(b.billDate)}{b.dueDate ? ` · due ${date(b.dueDate)}` : ''}
+                      {b.billNumber ? `${t('Bill {n}', { n: b.billNumber })} · ` : ''}{b.reference} · {date(b.billDate)}{b.dueDate ? ` · ${t('due {date}', { date: date(b.dueDate) })}` : ''}
                     </span>
                   </span>
                   <span className="flex shrink-0 flex-col items-end gap-1">
                     <span className="num font-semibold">{inr(b.kind === 'bill' && b.status === 'posted' && b.openPaise !== b.amountPaise ? b.openPaise : b.amountPaise)}</span>
                     {b.kind === 'bill' && b.status === 'posted' && b.openPaise > 0 && b.openPaise !== b.amountPaise ? (
-                      <span className="num text-xs text-muted">open of {inr(b.amountPaise)}</span>
+                      <span className="num text-xs text-muted">{t('open of {amount}', { amount: inr(b.amountPaise) })}</span>
                     ) : null}
                     <BillStatusBadge bill={b} today={today} />
                   </span>
@@ -211,7 +211,7 @@ function PaymentsList({ page, onPage }: { page: number; onPage: (p: number) => v
       ) : null}
       {q.data?.items.length ? (
         <p className="border-t border-line px-5 py-3 text-xs text-muted">
-          Open a supplier from <Link href="/suppliers" className="font-medium text-navy-700 hover:underline">{t('Suppliers')}</Link> to see their full statement.
+          {t('Open a supplier to see their full statement.')} <Link href="/suppliers" className="font-medium text-navy-700 hover:underline">{t('Suppliers')}</Link>
         </p>
       ) : null}
     </Card>
@@ -248,6 +248,6 @@ function AgingBars({ aging }: { aging: PayablesSummary['aging'] }) {
 
 export default function PayablesPage() {
   const { can } = useOrg();
-  if (!can('payables.read')) return <NoAccess what="payables" />;
+  if (!can('payables.read')) return <NoAccess />;
   return <Suspense><PayablesView /></Suspense>;
 }

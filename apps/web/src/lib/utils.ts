@@ -55,6 +55,11 @@ export function newIdempotencyKey(): string {
   return `k-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
+/** Opens WhatsApp with the text ready to send. wa.me needs the number with country code and no "+". */
+export function whatsAppLink(phone: string, text: string): string {
+  return `https://wa.me/${phone.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`;
+}
+
 export function initials(name: string): string {
   return name
     .split(/\s+/)
@@ -71,6 +76,8 @@ export const METHOD_LABELS: Record<string, string> = {
   card: l('Card'),
   cheque: l('Cheque'),
   other: l('Other'),
+  waiver: l('Discount'),
+  credit_note: l('Goods returned'),
 };
 
 export const DISPUTE_REASON_LABELS: Record<string, string> = {
@@ -150,7 +157,7 @@ export const SETTLEMENT_LABELS: Record<string, string> = {
 };
 
 /** GST rates in basis points (1800 = 18%). */
-export const GST_RATE_OPTIONS = [0, 25, 300, 500, 1200, 1800, 2800] as const;
+export const GST_RATE_OPTIONS = [0, 25, 300, 500, 1200, 1800, 2800, 4000] as const;
 export const gstRateLabel = (bp: number) => `${bp / 100}%`;
 
 /** "1.5" → 1500 thousandths; null when invalid (max 3 decimals, positive). */

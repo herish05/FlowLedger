@@ -2,7 +2,7 @@
  * Read models over the udhaar sub-ledger shared by the API and the worker.
  * All functions run inside a tenant transaction (RLS applies) and also filter by org_id explicitly.
  */
-import { ne, and, asc, eq, gte, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNull, lte, notInArray, sql } from 'drizzle-orm';
 import {
   computeOverdue,
   evaluatePromise,
@@ -15,6 +15,9 @@ import {
 } from '@flowledger/domain';
 import type { TenantTx } from './client';
 import { creditTransactions, paymentAllocations, paymentPromises, payments } from './schema';
+
+/** Settlements stored as payments that are not money: goods returned (credit note) and discounts or bad debts (waiver). */
+export const NON_CASH_METHODS = ['credit_note', 'waiver'] as const;
 
 export interface CustomerExposure {
   balance: Paise;
@@ -58,7 +61,10 @@ export async function loadDebitItems(tx: TenantTx, orgId: string, customerId: st
   }));
 }
 
-/** Customer balance straight from the sub-ledger: debits − reversals − payments. */
+/**
+ * Customer balance straight from the sub-ledger: debits − reversals − payments. A payment that was undone still
+ * counts here, because its `payment_reversal` entry is one of the debits and cancels it exactly.
+ */
 export async function customerBalance(tx: TenantTx, orgId: string, customerId: string): Promise<Paise> {
   const res = await tx.execute<{ balance: string }>(sql`
     select
@@ -95,9 +101,12 @@ export async function customerExposure(
 }
 
 /**
- * Re-evaluate non-terminal promises (all customers if `customerId` is null).
- * Payments count towards a promise when recorded after the promise was made and dated on or before the promised date.
- * Returns promises that newly became `missed` or `partially_fulfilled` (for notifications).
+ * Judge promises from the payments that count towards them (all customers with an upcoming promise if `customerId` is null).
+ *  - A payment counts when recorded after the promise was made and dated on or before the promised date.
+ *  - Each rupee counts once: promises are served in date order, so one payment cannot keep two promises.
+ *  - A payment entered late but dated in time turns a missed or partly kept promise into a kept one.
+ *  - Undone payments, returns and discounts are not payments; but an upcoming promise ends once nothing is owed.
+ * Returns the promises whose status changed (for notifications).
  */
 export async function reevaluatePromises(
   tx: TenantTx,
@@ -105,46 +114,96 @@ export async function reevaluatePromises(
   customerId: string | null,
   today: LocalDate,
 ): Promise<{ id: string; customerId: string; status: PromiseStatus }[]> {
-  const open = await tx
-    .select()
-    .from(paymentPromises)
-    .where(
-      and(
-        eq(paymentPromises.orgId, orgId),
-        eq(paymentPromises.status, 'upcoming'),
-        customerId ? eq(paymentPromises.customerId, customerId) : undefined,
-      ),
-    );
+  const customers = customerId
+    ? [customerId]
+    : (
+        await tx
+          .selectDistinct({ id: paymentPromises.customerId })
+          .from(paymentPromises)
+          .where(and(eq(paymentPromises.orgId, orgId), eq(paymentPromises.status, 'upcoming')))
+      ).map((r) => r.id);
   const changed: { id: string; customerId: string; status: PromiseStatus }[] = [];
-  for (const p of open) {
-    const [paid] = await tx
-      .select({ total: sql<string>`coalesce(sum(${payments.amountPaise}), 0)` })
-      .from(payments)
+  for (const customer of customers) {
+    const promises = await tx
+      .select()
+      .from(paymentPromises)
       .where(
         and(
-          eq(payments.orgId, orgId),
-          eq(payments.customerId, p.customerId),
-          eq(payments.verificationStatus, 'verified'),
-          ne(payments.method, 'credit_note'),
-          gte(payments.createdAt, p.createdAt),
-          lte(payments.paymentDate, p.promisedDate),
+          eq(paymentPromises.orgId, orgId),
+          eq(paymentPromises.customerId, customer),
+          inArray(paymentPromises.status, ['upcoming', 'missed', 'partially_fulfilled', 'fulfilled']),
         ),
-      );
-    const paidTowards = paiseFromDb(paid?.total);
-    const status = evaluatePromise(
-      { status: p.status, promisedAmount: p.promisedAmountPaise, promisedDate: p.promisedDate },
-      paidTowards,
-      today,
-    );
-    if (status !== p.status || paidTowards !== p.paidTowardsPaise) {
+      )
+      .orderBy(asc(paymentPromises.promisedDate), asc(paymentPromises.createdAt));
+    if (!promises.some((p) => p.status !== 'fulfilled')) continue;
+    const paid = (
       await tx
-        .update(paymentPromises)
-        .set({ status, paidTowardsPaise: paidTowards, evaluatedAt: new Date(), updatedAt: new Date() })
-        .where(and(eq(paymentPromises.id, p.id), eq(paymentPromises.orgId, orgId)));
-      if (status !== p.status) changed.push({ id: p.id, customerId: p.customerId, status });
+        .select({ amount: payments.amountPaise, date: payments.paymentDate, createdAt: payments.createdAt })
+        .from(payments)
+        .where(
+          and(
+            eq(payments.orgId, orgId),
+            eq(payments.customerId, customer),
+            eq(payments.verificationStatus, 'verified'),
+            isNull(payments.reversedAt),
+            notInArray(payments.method, [...NON_CASH_METHODS]),
+          ),
+        )
+        .orderBy(asc(payments.paymentDate), asc(payments.createdAt))
+    ).map((p) => ({ ...p, left: p.amount }));
+    const nothingDue = (await customerBalance(tx, orgId, customer)) <= 0;
+    for (const p of promises) {
+      let paidTowards: Paise = 0;
+      for (const m of paid) {
+        if (m.left <= 0 || m.createdAt < p.createdAt || m.date > p.promisedDate) continue;
+        const take = Math.min(m.left, p.promisedAmountPaise - paidTowards);
+        m.left -= take;
+        paidTowards += take;
+        if (paidTowards >= p.promisedAmountPaise) break;
+      }
+      // A kept promise stays kept; it only uses up its payments here.
+      if (p.status === 'fulfilled') continue;
+      const status = evaluatePromise(
+        { status: 'upcoming', promisedAmount: p.promisedAmountPaise, promisedDate: p.promisedDate },
+        paidTowards,
+        today,
+        nothingDue && p.status === 'upcoming',
+      );
+      // Judged once its date has passed: a late look can only improve the verdict, never reopen it.
+      if (status === 'upcoming' && p.status !== 'upcoming') continue;
+      if (status !== p.status || paidTowards !== p.paidTowardsPaise) {
+        await tx
+          .update(paymentPromises)
+          .set({ status, paidTowardsPaise: paidTowards, evaluatedAt: new Date(), updatedAt: new Date() })
+          .where(and(eq(paymentPromises.id, p.id), eq(paymentPromises.orgId, orgId)));
+        if (status !== p.status) changed.push({ id: p.id, customerId: customer, status });
+      }
     }
   }
   return changed;
+}
+
+/**
+ * After a payment is undone, promises it had counted towards are judged again from the payments that remain.
+ * Rescheduled and cancelled promises were closed by a person and stay as they are.
+ */
+export async function reopenPromisesFor(
+  tx: TenantTx,
+  orgId: string,
+  payment: { customerId: string; createdAt: Date; paymentDate: LocalDate },
+): Promise<void> {
+  await tx
+    .update(paymentPromises)
+    .set({ status: 'upcoming', updatedAt: new Date() })
+    .where(
+      and(
+        eq(paymentPromises.orgId, orgId),
+        eq(paymentPromises.customerId, payment.customerId),
+        inArray(paymentPromises.status, ['fulfilled', 'partially_fulfilled']),
+        lte(paymentPromises.createdAt, payment.createdAt),
+        gte(paymentPromises.promisedDate, payment.paymentDate),
+      ),
+    );
 }
 
 /** Active allocations for a credit transaction (used when voiding on correction). */

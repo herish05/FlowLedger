@@ -16,7 +16,7 @@ export async function apiSignUp(page: Page, business = 'E2E Kirana') {
 }
 
 export async function api<T = unknown>(page: Page, method: 'get' | 'post' | 'patch', path: string, data?: object, headers: Record<string, string> = {}): Promise<T> {
-  const r = await page.request[method](`/api/v1${path}`, { headers: { ...H, ...headers }, data });
+  const r = await page.request[method](`/api/v1${path}`, { headers: { ...H, ...(method === 'post' ? { 'Idempotency-Key': unique('e2e') } : {}), ...headers }, data });
   if (!r.ok()) throw new Error(`${method.toUpperCase()} ${path} failed: ${r.status()} ${await r.text()}`);
   return (await r.json()) as T;
 }

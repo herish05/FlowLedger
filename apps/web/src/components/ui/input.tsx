@@ -39,8 +39,7 @@ export const Select = React.forwardRef<HTMLSelectElement, React.SelectHTMLAttrib
     <select
       ref={ref}
       className={cn(
-        'h-11 w-full appearance-none rounded-lg border border-line bg-surface bg-[length:16px] bg-[right_12px_center] bg-no-repeat px-3 pr-9 text-[15px] text-ink',
-        "bg-[url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235b6475' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")]",
+        'h-11 w-full select-arrow appearance-none rounded-lg border border-line bg-surface px-3 pr-9 text-[15px] text-ink',
         'focus:border-navy-600 focus:ring-2 focus:ring-navy-100 focus:outline-none',
         className,
       )}

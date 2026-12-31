@@ -135,7 +135,7 @@ function ExpenseList({ p, setP }: { p: Params; setP: (patch: Partial<Params & { 
             <label className="sr-only" htmlFor="exp-cat-filter">{t('Category')}</label>
             <Select id="exp-cat-filter" className="h-10 sm:w-48" value={p.category} onChange={(e) => setP({ category: e.target.value })}>
               <option value="">{t('All categories')}</option>
-              {EXPENSE_CATEGORIES.map((c) => <option key={c} value={c}>{EXPENSE_CATEGORY_LABELS[c]}</option>)}
+              {EXPENSE_CATEGORIES.map((c) => <option key={c} value={c}>{tx(EXPENSE_CATEGORY_LABELS[c])}</option>)}
             </Select>
             <label className="flex h-10 shrink-0 cursor-pointer items-center gap-2 px-1 text-sm text-muted">
               <input type="checkbox" className="size-4 accent-navy-900" checked={p.reversed === '1'} onChange={(e) => setP({ reversed: e.target.checked ? '1' : '' })} />
@@ -146,7 +146,7 @@ function ExpenseList({ p, setP }: { p: Params; setP: (patch: Partial<Params & { 
 
         {q.data ? (
           <div className="border-b border-line px-5 py-4">
-            <p className="text-[13px] font-medium text-muted">Net spent{p.from || p.to ? ` · ${date(p.from || null)} – ${date(p.to || null)}` : ''}</p>
+            <p className="text-[13px] font-medium text-muted">{t('Net spent')}{p.from || p.to ? ` · ${date(p.from || null)} – ${date(p.to || null)}` : ''}</p>
             <p className="num mt-1 text-2xl font-semibold tracking-tight">{inr(q.data.netTotalPaise)}</p>
             {q.data.byCategory.length ? (
               <ul className="mt-3 flex flex-wrap gap-2" aria-label={t('By category')}>
@@ -160,7 +160,7 @@ function ExpenseList({ p, setP }: { p: Params; setP: (patch: Partial<Params & { 
                         p.category === c.category ? 'border-navy-900 bg-navy-900 text-white' : 'border-line bg-surface hover:bg-navy-50',
                       )}
                     >
-                      {EXPENSE_CATEGORY_LABELS[c.category]} <span className={p.category === c.category ? 'text-white/80' : 'text-muted'}>{inr(c.netPaise)}</span>
+                      {tx(EXPENSE_CATEGORY_LABELS[c.category])} <span className={p.category === c.category ? 'text-white/80' : 'text-muted'}>{inr(c.netPaise)}</span>
                     </button>
                   </li>
                 ))}
@@ -192,7 +192,7 @@ function ExpenseList({ p, setP }: { p: Params; setP: (patch: Partial<Params & { 
                       {e.recurringExpenseId ? <Badge tone="info" icon={<CalendarClock aria-hidden />}>{t('Scheduled')}</Badge> : null}
                     </span>
                     <span className="block truncate text-xs text-muted">
-                      {EXPENSE_CATEGORY_LABELS[e.category]} · {METHOD_LABELS[e.method]} · {date(e.expenseDate)} · {e.reference}{e.payee ? ` · ${e.payee}` : ''}
+                      {tx(EXPENSE_CATEGORY_LABELS[e.category])} · {tx(METHOD_LABELS[e.method])} · {date(e.expenseDate)} · {e.reference}{e.payee ? ` · ${e.payee}` : ''}
                     </span>
                   </span>
                   <span className="flex shrink-0 items-center gap-2">
@@ -205,7 +205,7 @@ function ExpenseList({ p, setP }: { p: Params; setP: (patch: Partial<Params & { 
                       </Button>
                     ) : null}
                     {can('expenses.correct') && e.kind === 'expense' && e.status === 'posted' ? (
-                      <Button variant="ghost" size="sm" aria-label={`Reverse ${e.description}`} onClick={() => setReversing(e)}>
+                      <Button variant="ghost" size="sm" aria-label={t('Reverse {what}', { what: e.description })} onClick={() => setReversing(e)}>
                         <RotateCcw />
                         <span className="hidden sm:inline">{t('Reverse')}</span>
                       </Button>
@@ -227,8 +227,8 @@ function ExpenseList({ p, setP }: { p: Params; setP: (patch: Partial<Params & { 
       </Dialog>
       <Dialog open={!!reversing} onOpenChange={(o) => !o && setReversing(null)}>
         {reversing ? (
-          <DialogContent title={`Reverse ${reversing.reference}?`} description={`${reversing.description} · ${inr(reversing.amountPaise)} · ${date(reversing.expenseDate)}`}>
-            <ReverseForm what="expense" loading={reverse.isPending} onSubmit={(reason) => reverse.mutate({ id: reversing.id, reason })} />
+          <DialogContent title={t('Reverse {what}?', { what: reversing.reference })} description={`${reversing.description} · ${inr(reversing.amountPaise)} · ${date(reversing.expenseDate)}`}>
+            <ReverseForm loading={reverse.isPending} onSubmit={(reason) => reverse.mutate({ id: reversing.id, reason })} />
           </DialogContent>
         ) : null}
       </Dialog>
@@ -281,8 +281,8 @@ function RecurringList({ onNew }: { onNew: () => void }) {
                       {r.payee ? ` · ${r.payee}` : ''}
                     </p>
                     <p className="mt-0.5 text-xs text-muted">
-                      {r.nextOccurrence ? `Next: ${date(r.nextOccurrence)}` : r.active ? t('No further dates') : t('Paused')}
-                      {r.endDate ? ` · ends ${date(r.endDate)}` : ''}
+                      {r.nextOccurrence ? t('Next: {date}', { date: date(r.nextOccurrence) }) : r.active ? t('No further dates') : t('Paused')}
+                      {r.endDate ? ` · ${t('ends {date}', { date: date(r.endDate) })}` : ''}
                       {r.lastRecorded ? ` · ${t('last recorded {date}', { date: date(r.lastRecorded.expenseDate) })}` : ''}
                     </p>
                   </div>
@@ -296,7 +296,7 @@ function RecurringList({ onNew }: { onNew: () => void }) {
                   <ul className="mt-3 flex flex-wrap gap-2" aria-label={t('Due dates for {name}', { name: r.description })}>
                     {r.dueOccurrences.map((d) => (
                       <li key={d} className="flex h-9 items-center gap-2 rounded-full border border-pending/30 bg-pending-soft pr-1 pl-3 text-sm text-pending">
-                        <span>Due: {date(d)}</span>
+                        <span>{t('Due {date}', { date: date(d) })}</span>
                         {can('expenses.create') && r.active ? (
                           <button
                             onClick={() => setRecording({ schedule: r, occurrence: d })}
@@ -316,7 +316,7 @@ function RecurringList({ onNew }: { onNew: () => void }) {
       </Card>
       <Dialog open={!!recording} onOpenChange={(o) => !o && setRecording(null)}>
         {recording ? (
-          <DialogContent title={`Record ${recording.schedule.description}`} description={t('Creates an actual expense for this date.')}>
+          <DialogContent title={t('Record {what}', { what: recording.schedule.description })} description={t('Creates an actual expense for this date.')}>
             <RecordOccurrenceForm schedule={recording.schedule} occurrence={recording.occurrence} onDone={() => setRecording(null)} />
           </DialogContent>
         ) : null}
@@ -327,6 +327,6 @@ function RecurringList({ onNew }: { onNew: () => void }) {
 
 export default function ExpensesPage() {
   const { can } = useOrg();
-  if (!can('expenses.read')) return <NoAccess what="expenses" />;
+  if (!can('expenses.read')) return <NoAccess />;
   return <Suspense><ExpensesView /></Suspense>;
 }

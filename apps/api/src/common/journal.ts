@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import {
   financialAccounts,
   journalEntries,
@@ -88,6 +88,37 @@ export class JournalService {
       }),
     );
     return entry.id;
+  }
+
+  /** Post the exact opposite of an earlier journal entry: same accounts and parties, debit and credit swapped. */
+  async postReversalOf(
+    tx: TenantTx,
+    originalId: string | null,
+    input: { orgId: string; date: LocalDate; description: string; sourceType: string; sourceId: string; userId: string | null },
+  ): Promise<string> {
+    const lines = originalId
+      ? await tx
+          .select({
+            account: financialAccounts.code,
+            customerId: journalLines.customerId,
+            supplierId: journalLines.supplierId,
+            debit: journalLines.debitPaise,
+            credit: journalLines.creditPaise,
+          })
+          .from(journalLines)
+          .innerJoin(financialAccounts, eq(financialAccounts.id, journalLines.accountId))
+          .where(and(eq(journalLines.orgId, input.orgId), eq(journalLines.journalEntryId, originalId)))
+      : [];
+    if (!lines.length) throw new AppError('INTERNAL', 500, 'The original journal entry is missing');
+    return this.post(tx, {
+      ...input,
+      lines: lines.map((l) => ({
+        account: l.account as SystemAccountCode,
+        customerId: l.customerId,
+        supplierId: l.supplierId,
+        ...(l.debit > 0 ? { credit: l.debit } : { debit: l.credit }),
+      })),
+    });
   }
 }
 

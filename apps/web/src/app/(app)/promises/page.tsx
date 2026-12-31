@@ -87,8 +87,8 @@ function PromisesList() {
                   <div className="min-w-0">
                     <Link href={`/customers/${pr.customerId}`} className="font-medium hover:underline">{pr.customerName}</Link>
                     <p className="num text-sm text-muted">
-                      {inr(pr.promisedAmountPaise)} by {date(pr.promisedDate)} · paid {inr(pr.paidTowardsPaise)}
-                      {pr.status === 'upcoming' && pr.promisedDate === today ? ' · due today' : ''}
+                      {t('{amount} by {date} · paid {paid}', { amount: inr(pr.promisedAmountPaise), date: date(pr.promisedDate), paid: inr(pr.paidTowardsPaise) })}
+                      {pr.status === 'upcoming' && pr.promisedDate === today ? ` · ${t('due today')}` : ''}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">

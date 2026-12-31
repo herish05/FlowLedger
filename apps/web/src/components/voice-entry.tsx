@@ -192,7 +192,7 @@ export function VoiceEntry({ onDone, onOpenPayment }: { onDone: () => void; onOp
             {parse.isPending ? t('Reading your entry…') : listening ? t('Listening… speak now') : t('Tap the mic and speak')}
           </p>
           <p className="max-w-sm text-sm text-muted">
-            For example: <span lang={lang} className="text-ink">“{EXAMPLES[lang]}”</span>
+            {t('For example:')} <span lang={lang} className="text-ink">“{EXAMPLES[lang]}”</span>
           </p>
           {transcript || interim ? (
             <p lang={lang} className="w-full rounded-lg bg-navy-50 px-3 py-2 text-left text-sm" aria-live="polite">
@@ -304,8 +304,8 @@ function VoiceReview({
         <p className="num mt-1 text-3xl font-semibold tracking-tight">{inr(result.entry.amountPaise)}</p>
         <p className="mt-1 text-sm text-muted">{result.entry.customerName} · {result.entry.reference}</p>
         <p className="num mt-3 rounded-lg bg-navy-50 px-3 py-2 text-sm">
-          New balance: <strong>{inr(result.balanceAfterPaise)}</strong>
-          {result.entry.dueDate ? <> · due {date(result.entry.dueDate)}</> : null}
+          {t('New balance:')} <strong>{inr(result.balanceAfterPaise)}</strong>
+          {result.entry.dueDate ? <> · {t('due {date}', { date: date(result.entry.dueDate) })}</> : null}
         </p>
         <p className="mt-3 flex items-center gap-1.5 text-xs text-pending">
           <AlertTriangle className="size-3.5" aria-hidden /> {t('Not yet acknowledged by the customer')}
@@ -328,7 +328,7 @@ function VoiceReview({
       <div className="flex flex-col gap-4">
         <Heard session={session} />
         <p className="rounded-lg bg-info-soft px-3 py-2 text-sm text-info">
-          This sounds like a payment received{d.amountPaise ? ` of ${inr(d.amountPaise)}` : ''}, not udhaar. Record it as a payment instead.
+          {t('This sounds like a payment received, not udhaar. Record it as a payment instead.')}{d.amountPaise ? ` (${inr(d.amountPaise)})` : ''}
         </p>
         <Button
           variant="positive"
@@ -390,11 +390,11 @@ function VoiceReview({
             ))}
           </div>
         ) : (
-          <p className="text-sm text-muted">{d.customerQuery ? `No customer matches “${d.customerQuery}”.` : 'No customer name was heard.'}</p>
+          <p className="text-sm text-muted">{d.customerQuery ? t('No customer matches “{query}”.', { query: d.customerQuery }) : t('No customer name was heard.')}</p>
         )}
         <label className={cn('mt-2 flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border px-3 py-2 text-sm', customerId === '__other' ? 'border-navy-900 bg-navy-50' : 'border-line')}>
           <input type="radio" name="voice-customer" className="size-5 accent-navy-900" checked={customerId === '__other'} onChange={() => setCustomerId('__other')} />
-          <span className="font-medium">{d.customerMatches.length ? 'Someone else' : 'Choose a customer'}</span>
+          <span className="font-medium">{d.customerMatches.length ? t('Someone else') : t('Choose a customer')}</span>
         </label>
         {customerId === '__other' ? (
           <div className="mt-2">
@@ -465,11 +465,11 @@ function Heard({ session }: { session: VoiceSessionDto }) {
     <div className="rounded-xl border border-line p-3">
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs font-medium tracking-wide text-muted uppercase">{t('You said')}</p>
-        <Badge tone={tone}>{d.confidence === 'high' ? 'Clear' : d.confidence === 'medium' ? 'Please check' : 'Unclear'}</Badge>
+        <Badge tone={tone}>{d.confidence === 'high' ? t('Clear') : d.confidence === 'medium' ? t('Please check') : t('Unclear')}</Badge>
       </div>
       <p lang={session.language} className="mt-1 text-[15px]">“{session.transcript}”</p>
       {d.items.length ? (
-        <p className="mt-1 text-xs text-muted">Items heard: {d.items.map((i) => `${i.name} ${i.quantity}${i.unit ? ` ${i.unit}` : ''}`).join(', ')}</p>
+        <p className="mt-1 text-xs text-muted">{t('Items heard:')} {d.items.map((i) => `${i.name} ${i.quantity}${i.unit ? ` ${i.unit}` : ''}`).join(', ')}</p>
       ) : null}
     </div>
   );

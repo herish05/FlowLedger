@@ -8,14 +8,14 @@ import type { Paginated, StatementDto, StatementShareResponse, StatementSummaryD
 import { previousMonth } from '@flowledger/domain';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import { useOrg } from '@/lib/session';
-import { cn, date, dateTime, inr } from '@/lib/utils';
+import { cn, date, dateTime, inr, REMINDER_CHANNEL_LABELS } from '@/lib/utils';
 import { CustomerPicker, type PickedCustomer } from './customer-picker';
 import { Badge } from './status';
 import { Button } from './ui/button';
 import { DialogContent } from './ui/dialog';
 import { Field, Input, Select } from './ui/input';
 import { EmptyState, ErrorPanel, Pagination, SkeletonRows } from './ui/misc';
-import { t } from '@/lib/i18n/translate';
+import { t, tx } from '@/lib/i18n/translate';
 
 /** Statement list, optionally for one customer. Clicking a row calls onOpen. */
 export function StatementsList({
@@ -43,8 +43,8 @@ export function StatementsList({
     return (
       <EmptyState
         icon={<FileText className="size-5" />}
-        title="No statements yet"
-        description="Generate a statement for any period. Monthly statements are created automatically on the 1st when turned on in Settings."
+        title={t('No statements yet')}
+        description={t('Generate a statement for any period. Monthly statements are created automatically on the 1st when turned on in Settings.')}
         action={emptyAction}
       />
     );
@@ -61,12 +61,12 @@ export function StatementsList({
                   {date(s.periodStart)} – {date(s.periodEnd)}
                 </span>
                 <span className="block text-xs text-subtle">
-                  {s.statementNumber} · {s.generationType === 'monthly' ? 'Monthly (automatic)' : 'Generated manually'} · {dateTime(s.generatedAt)}
+                  {s.statementNumber} · {s.generationType === 'monthly' ? t('Monthly (automatic)') : t('Generated manually')} · {dateTime(s.generatedAt)}
                 </span>
               </span>
               <span className="text-right">
                 <span className="num block font-semibold">{inr(s.closingPaise)}</span>
-                <span className="block text-xs text-muted">closing</span>
+                <span className="block text-xs text-muted">{t('closing')}</span>
               </span>
             </button>
           </li>
@@ -87,14 +87,14 @@ export function GenerateStatementForm({ customer: fixed, onCreated }: { customer
   const [end, setEnd] = React.useState<string>(prev.end);
   const [error, setError] = React.useState<string | null>(null);
   const presets = [
-    { label: 'Last month', start: prev.start, end: prev.end },
-    { label: 'This month so far', start: `${today.slice(0, 7)}-01`, end: today },
+    { label: t('Last month'), start: prev.start, end: prev.end },
+    { label: t('This month so far'), start: `${today.slice(0, 7)}-01`, end: today },
   ];
   const create = useMutation({
     mutationFn: () => api<StatementDto>(path(`customers/${customer!.id}/statements`), { method: 'POST', body: { periodStart: start, periodEnd: end } }),
     onSuccess: (s) => {
       qc.invalidateQueries({ queryKey: ['statements'] });
-      toast.success(`Statement ${s.statementNumber} generated`);
+      toast.success(t('Statement {n} generated', { n: s.statementNumber }));
       onCreated(s);
     },
     onError: (e) => {
@@ -109,19 +109,19 @@ export function GenerateStatementForm({ customer: fixed, onCreated }: { customer
       onSubmit={(e) => {
         e.preventDefault();
         setError(null);
-        if (!customer) return setError('Choose a customer');
-        if (!start || !end) return setError('Choose the period');
-        if (start > end) return setError('The start date must be on or before the end date');
-        if (end > today) return setError('The period cannot end in the future');
+        if (!customer) return setError(t('Choose a customer'));
+        if (!start || !end) return setError(t('Choose the period'));
+        if (start > end) return setError(t('The start date must be on or before the end date'));
+        if (end > today) return setError(t('The period cannot end in the future'));
         create.mutate();
       }}
     >
       {!fixed ? (
-        <Field id="stm-customer" label="Customer">
+        <Field id="stm-customer" label={t('Customer')}>
           <CustomerPicker id="stm-customer" value={customer} onChange={setCustomer} autoFocus />
         </Field>
       ) : null}
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Quick periods">
+      <div className="flex flex-wrap gap-2" role="group" aria-label={t('Quick periods')}>
         {presets.map((p) => {
           const active = p.start === start && p.end === end;
           return (
@@ -141,17 +141,17 @@ export function GenerateStatementForm({ customer: fixed, onCreated }: { customer
         })}
       </div>
       <div className="grid grid-cols-2 gap-3">
-        <Field id="stm-start" label="From">
+        <Field id="stm-start" label={t('From')}>
           <Input id="stm-start" type="date" max={today} value={start} onChange={(e) => setStart(e.target.value)} />
         </Field>
         <Field id="stm-end" label="To">
           <Input id="stm-end" type="date" max={today} value={end} onChange={(e) => setEnd(e.target.value)} />
         </Field>
       </div>
-      <p className="text-xs text-muted">The statement is saved exactly as generated, so it can be reproduced later. It is not an acknowledgement by the customer.</p>
+      <p className="text-xs text-muted">{t('The statement is saved exactly as generated, so it can be reproduced later. It is not an acknowledgement by the customer.')}</p>
       {error ? <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p> : null}
       <Button type="submit" loading={create.isPending}>
-        <Plus /> Generate statement
+        <Plus /> {t('Generate statement')}
       </Button>
     </form>
   );
@@ -163,7 +163,7 @@ export function StatementDetail({ id }: { id: string }) {
   const q = useQuery({ queryKey: ['statements', id], queryFn: () => api<StatementDto>(path(`statements/${id}`)) });
   const s = q.data;
   return (
-    <DialogContent wide title={s ? `Statement ${s.statementNumber}` : 'Statement'} description={s ? `${s.customerName} · ${date(s.periodStart)} – ${date(s.periodEnd)}` : undefined}>
+    <DialogContent wide title={s ? `${t('Statement')} ${s.statementNumber}` : t('Statement')} description={s ? `${s.customerName} · ${date(s.periodStart)} – ${date(s.periodEnd)}` : undefined}>
       {q.error ? <ErrorPanel message={errorMessage(q.error)} /> : null}
       {!s ? (
         q.error ? null : <SkeletonRows rows={4} />
@@ -171,24 +171,24 @@ export function StatementDetail({ id }: { id: string }) {
         <div className="flex flex-col gap-5">
           {s.matchesCurrentLedger ? (
             <p className="flex items-start gap-2 rounded-lg bg-positive-soft px-3 py-2 text-sm text-positive">
-              <ShieldCheck className="mt-0.5 size-4 shrink-0" aria-hidden /> Matches your current ledger for this period.
+              <ShieldCheck className="mt-0.5 size-4 shrink-0" aria-hidden /> {t('Matches your current ledger for this period.')}
             </p>
           ) : (
             <p role="status" className="flex items-start gap-2 rounded-lg bg-pending-soft px-3 py-2 text-sm text-pending">
               <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-              Entries were added or changed in this period after the statement was generated (back-dated). This saved copy is unchanged; generate a new statement to include them.
+              {t('Entries were added or changed in this period after the statement was generated (back-dated). This saved copy is unchanged; generate a new statement to include them.')}
             </p>
           )}
           <StatementSummary s={s} />
           <StatementRows rows={s.rows} />
           <p className="text-xs text-muted">
-            Generated {dateTime(s.generatedAt)}
-            {s.generatedByName ? ` by ${s.generatedByName}` : ' automatically'} · fingerprint {s.contentHash.slice(0, 16)}
+            {t('Generated {when}', { when: dateTime(s.generatedAt) })}
+            {s.generatedByName ? ` · ${s.generatedByName}` : ` · ${t('automatic')}`} · {t('fingerprint')} {s.contentHash.slice(0, 16)}
           </p>
           <div className="flex flex-col gap-3 border-t border-line pt-4">
             <Button asChild variant="secondary">
               <a href={`/api/v1/orgs/${orgId}/statements/${s.id}/pdf`} download={`${s.statementNumber}.pdf`}>
-                <Download /> Download PDF
+                <Download /> {t('Download PDF')}
               </a>
             </Button>
             {can('customers.write') ? <ShareStatement statement={s} /> : null}
@@ -287,7 +287,8 @@ export function StatementRows({
 }
 
 function ShareStatement({ statement }: { statement: StatementDto }) {
-  const { path } = useOrg();
+  const { path, settings } = useOrg();
+  const canSend = (c: 'sms' | 'whatsapp' | 'email') => settings?.messageChannels.includes(c) ?? false;
   const [channel, setChannel] = React.useState<'link' | 'sms' | 'whatsapp' | 'email'>('link');
   const [days, setDays] = React.useState('30');
   const [result, setResult] = React.useState<StatementShareResponse | null>(null);
@@ -297,8 +298,8 @@ function ShareStatement({ statement }: { statement: StatementDto }) {
     mutationFn: () => api<StatementShareResponse>(path(`statements/${statement.id}/share`), { method: 'POST', body: { channel, expiresInDays: Number(days) } }),
     onSuccess: (r) => {
       setResult(r);
-      if (r.sent?.status === 'sent') toast.success(`Sent by ${channel.toUpperCase()}`);
-      else if (r.sent?.status === 'failed') toast.error(`Link created, but sending failed: ${r.sent.error ?? 'unknown error'}`);
+      if (r.sent?.status === 'sent') toast.success(t('Sent by {channel}', { channel: tx(REMINDER_CHANNEL_LABELS[channel]) }));
+      else if (r.sent?.status === 'failed') toast.error(t('Link created, but sending failed: {error}', { error: r.sent.error ?? '—' }));
     },
     onError: (e) => setError(errorMessage(e)),
   });
@@ -306,7 +307,7 @@ function ShareStatement({ statement }: { statement: StatementDto }) {
     mutationFn: () => api<{ revoked: number }>(path(`statements/${statement.id}/revoke-links`), { method: 'POST' }),
     onSuccess: (r) => {
       setResult(null);
-      toast.success(r.revoked ? `${r.revoked} link${r.revoked === 1 ? '' : 's'} disabled` : 'No active links to disable');
+      toast.success(r.revoked ? t('Links disabled: {n}', { n: r.revoked }) : t('No active links to disable'));
     },
     onError: (e) => toast.error(errorMessage(e)),
   });
@@ -315,8 +316,8 @@ function ShareStatement({ statement }: { statement: StatementDto }) {
     : '';
   return (
     <div className="rounded-xl border border-line p-3">
-      <p className="text-sm font-medium">Share with the customer</p>
-      <p className="mt-0.5 text-xs text-muted">The customer gets a private link to view and download the statement, and can raise a query about any entry.</p>
+      <p className="text-sm font-medium">{t('Share with the customer')}</p>
+      <p className="mt-0.5 text-xs text-muted">{t('The customer gets a private link to view and download the statement, and can raise a query about any entry.')}</p>
       <form
         className="mt-3 grid gap-3 sm:grid-cols-[1fr_8rem_auto] sm:items-end"
         onSubmit={(e) => {
@@ -325,35 +326,35 @@ function ShareStatement({ statement }: { statement: StatementDto }) {
           share.mutate();
         }}
       >
-        <Field id="stm-channel" label="How">
+        <Field id="stm-channel" label={t('How')}>
           <Select id="stm-channel" value={channel} onChange={(e) => setChannel(e.target.value as typeof channel)}>
-            <option value="link">Just create a link</option>
-            <option value="whatsapp">Send by WhatsApp</option>
-            <option value="sms">Send by SMS</option>
-            <option value="email">Send by email</option>
+            <option value="link">{t('Just create a link')}</option>
+            {canSend('whatsapp') ? <option value="whatsapp">{t('Send by WhatsApp')}</option> : null}
+            {canSend('sms') ? <option value="sms">{t('Send by SMS')}</option> : null}
+            {canSend('email') ? <option value="email">{t('Send by email')}</option> : null}
           </Select>
         </Field>
-        <Field id="stm-days" label="Valid for">
+        <Field id="stm-days" label={t('Valid for')}>
           <Select id="stm-days" value={days} onChange={(e) => setDays(e.target.value)}>
             {[7, 15, 30, 60, 90].map((d) => (
-              <option key={d} value={d}>{d} days</option>
+              <option key={d} value={d}>{t('{n} days', { n: d })}</option>
             ))}
           </Select>
         </Field>
         <Button type="submit" loading={share.isPending}>
-          <Link2 /> {channel === 'link' ? 'Create link' : 'Send'}
+          <Link2 /> {channel === 'link' ? t('Create link') : t('Send')}
         </Button>
       </form>
       {error ? <p role="alert" className="mt-2 text-sm text-danger">{error}</p> : null}
       {result ? (
         <div className="mt-3 rounded-lg bg-canvas p-3">
-          <p className="text-xs text-muted">Valid until {dateTime(result.expiresAt)}</p>
+          <p className="text-xs text-muted">{t('Valid until {when}', { when: dateTime(result.expiresAt) })}</p>
           {result.sent ? (
             <p className="mt-1 text-sm">
               {result.sent.status === 'sent' ? (
-                <Badge tone="positive">Sent by {result.sent.channel}</Badge>
+                <Badge tone="positive">{t('Sent by {channel}', { channel: tx(REMINDER_CHANNEL_LABELS[result.sent.channel]) })}</Badge>
               ) : (
-                <Badge tone="danger">Sending failed{result.sent.error ? `: ${result.sent.error}` : ''}</Badge>
+                <Badge tone="danger">{t('Sending failed')}{result.sent.error ? `: ${result.sent.error}` : ''}</Badge>
               )}
             </p>
           ) : null}
@@ -373,17 +374,17 @@ function ShareStatement({ statement }: { statement: StatementDto }) {
                   setCopied(true);
                   setTimeout(() => setCopied(false), 2000);
                 } catch {
-                  toast.error('Could not copy. Long-press the link to copy it.');
+                  toast.error(t('Could not copy. Long-press the link to copy it.'));
                 }
               }}
             >
-              {copied ? <Check /> : <Copy />} Copy link
+              {copied ? <Check /> : <Copy />} {t('Copy link')}
             </Button>
           </div>
         </div>
       ) : null}
       <Button size="sm" variant="ghost" className="mt-2" loading={revoke.isPending} onClick={() => revoke.mutate()}>
-        <Link2Off /> Disable all links for this statement
+        <Link2Off /> {t('Disable all links for this statement')}
       </Button>
     </div>
   );

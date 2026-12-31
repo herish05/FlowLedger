@@ -7,7 +7,7 @@
 import { add, assertPaise, sub, type Paise } from './money';
 import { compareLocalDates, type LocalDate } from './dates';
 
-export const GST_RATES_BP = [0, 25, 300, 500, 1200, 1800, 2800] as const;
+export const GST_RATES_BP = [0, 25, 300, 500, 1200, 1800, 2800, 4000] as const;
 export type GstRateBp = (typeof GST_RATES_BP)[number];
 
 export type SupplyType = 'intra_state' | 'inter_state';

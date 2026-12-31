@@ -6,6 +6,7 @@ import { Loader2, Plus, Search, X } from 'lucide-react';
 import type { CustomerDetail, CustomerSummary, Paginated } from '@flowledger/contracts';
 import { api, errorMessage } from '@/lib/api';
 import { useOrg } from '@/lib/session';
+import { useSubmitKey } from '@/lib/submit-key';
 import { cn, inr } from '@/lib/utils';
 import { toast } from 'sonner';
 import { t } from '@/lib/i18n/translate';
@@ -56,11 +57,19 @@ export function CustomerPicker({
     staleTime: 10_000,
   });
 
+  const submitKey = useSubmitKey();
+  const lastName = React.useRef('');
   const create = useMutation({
-    mutationFn: (name: string) => api<CustomerDetail>(path('customers'), { method: 'POST', body: { name } }),
+    mutationFn: (name: string) => {
+      // Trying the same name again is a retry; another name is another customer.
+      if (lastName.current && lastName.current !== name) submitKey.renew();
+      lastName.current = name;
+      return api<CustomerDetail>(path('customers'), { method: 'POST', body: { name }, headers: submitKey.headers() });
+    },
     onSuccess: (c) => {
+      submitKey.renew();
       qc.invalidateQueries({ queryKey: ['customers'] });
-      toast.success(`Added ${c.name}`);
+      toast.success(t('Added {name}', { name: c.name }));
       onChange({ id: c.id, name: c.name, phone: c.phone, balancePaise: c.balancePaise });
       setQuery('');
       setOpen(false);
@@ -195,7 +204,7 @@ export function CustomerPicker({
               )}
             >
               {create.isPending ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
-              Add new customer “{query.trim()}”
+              {t('Add new customer “{name}”', { name: query.trim() })}
             </li>
           ) : null}
         </ul>

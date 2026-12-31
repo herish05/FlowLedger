@@ -110,7 +110,7 @@ export class DisputesService {
         .where(and(eq(creditTransactions.orgId, ctx.orgId), eq(creditTransactions.id, input.creditTransactionId)))
         .for('update');
       if (!entry) throw notFound('Entry');
-      if (entry.kind === 'reversal' || entry.status !== 'posted') throw invalidState('Only active entries can be disputed');
+      if ((entry.kind !== 'udhaar' && entry.kind !== 'opening_balance') || entry.status !== 'posted') throw invalidState('Only active entries can be disputed');
       const [d] = await tx
         .insert(customerDisputes)
         .values({

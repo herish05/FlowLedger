@@ -4,7 +4,7 @@
 
 FlowLedger is a digital udhaar (customer credit) ledger and financial operating system for Indian small businesses. A shopkeeper can record credit in seconds. The customer can optionally acknowledge or dispute it through a secure link. Payments, promises and polite reminders keep collections on track, and every rupee is recorded in an auditable, double-entry ledger.
 
-> Status: Phases 1–3 (architecture, foundation, udhaar engine) are implemented and tested, along with the reminder/promise worker and a web app for these flows. Sales, invoices, payables, expenses, cash flow, AI and the admin app are not built yet. See [docs/ROADMAP.md](docs/ROADMAP.md).
+> Status: feature-complete for a pilot but not launched. Built: udhaar, payments and corrections, sales and GST invoices, supplier dues, expenses, cash flow, reports, reminders, customer portal, TrustScore, assistant and admin. Still needed before real shops use it: see [the plan](docs/product/STRATEGY.md). What exists in detail: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Quick start
 
@@ -69,7 +69,7 @@ packages/
   domain/     Pure financial logic (integer paise, IST dates, statement, FIFO allocation, credit policy, promises, reminders)
   contracts/  Zod schemas, API types, roles & permissions — shared by API and web
   database/   Drizzle schema, SQL migrations (RLS, immutability, integrity triggers), shared ledger queries
-  messaging/  Messaging provider interface + mock provider
+  messaging/  Messaging: SMTP email, a development mock, and "nothing connected"
 docs/         PRD, architecture & ADRs, database/ER, security, testing, OpenAPI, roadmap
 scripts/      ledger-integrity.sql, backup-restore-check.sh
 ```
@@ -84,4 +84,8 @@ scripts/      ledger-integrity.sql, backup-restore-check.sh
 
 ## What needs real credentials
 
-Only the **mock** messaging provider exists. Production SMS (DLT-registered templates), WhatsApp Business (via a BSP with approved templates) and email need provider accounts, and need consent records reviewed for compliance. Payment-gateway collection and UPI intents are not implemented, so FlowLedger never marks a gateway payment as received.
+- **Email** (`SMTP_URL`, `EMAIL_FROM`): required in production for password resets.
+- **SMS and automatic WhatsApp:** no real provider yet. Until then the shop sends reminders from its own WhatsApp ("Send today" on the Reminders page).
+- **Online payments:** only a development mock. A real gateway needs a merchant account.
+
+After an update, run `pnpm db:migrate` before starting the API.

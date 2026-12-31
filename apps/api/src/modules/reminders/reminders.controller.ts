@@ -21,6 +21,20 @@ export class RemindersController {
     return this.reminders.upcoming(ctx, parse(upcomingRemindersQuery, query).days);
   }
 
+  /** Reminders the shop sends from its own WhatsApp, because no automatic channel is connected. */
+  @Get('to-send')
+  @RequirePermission('customers.read')
+  toSend(@Ctx() ctx: OrgContext) {
+    return this.reminders.toSend(ctx);
+  }
+
+  @Post('to-send/:customerId/opened')
+  @HttpCode(200)
+  @RequirePermission('acknowledgements.send')
+  opened(@Ctx() ctx: OrgContext, @Param('customerId') customerId: string) {
+    return this.reminders.openedByShop(ctx, parse(uuid, customerId));
+  }
+
   @Post('pause')
   @HttpCode(200)
   @RequirePermission('reminders.manage')

@@ -7,6 +7,7 @@ import type { CreateSaleResponse, Paginated, ProductDto, SalePaymentMode } from 
 import { computeInvoice, stateCodeFromGstin, supplyTypeFor } from '@flowledger/domain';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import { useOrg } from '@/lib/session';
+import { useSubmitKey } from '@/lib/submit-key';
 import {
   addDays,
   cn,
@@ -15,7 +16,6 @@ import {
   gstRateLabel,
   inr,
   milliToQty,
-  newIdempotencyKey,
   paiseToInput,
   qtyToMilli,
   rupeesToPaise,
@@ -78,13 +78,12 @@ export function SaleForm() {
   const [overrideReason, setOverrideReason] = React.useState('');
   const [credit, setCredit] = React.useState<CreditDetails | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  const [alreadySaved, setAlreadySaved] = React.useState(false);
   const [lineErrors, setLineErrors] = React.useState<Record<string, string>>({});
   const [result, setResult] = React.useState<CreateSaleResponse | null>(null);
-  // One key per submit attempt series; a fresh key after any change so a retry of the same request is safe.
-  const keyRef = React.useRef(newIdempotencyKey());
+  const submitKey = useSubmitKey();
 
   const update = (key: string, patch: Partial<Line>) => {
-    keyRef.current = newIdempotencyKey();
     setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
   };
 
@@ -113,7 +112,7 @@ export function SaleForm() {
   }, [lines, gstRegistered, settings.data, buyerGstin]);
 
   const submit = useMutation({
-    mutationFn: (body: object) => api<CreateSaleResponse>(path('sales'), { method: 'POST', body, headers: { 'Idempotency-Key': keyRef.current } }),
+    mutationFn: (body: object) => api<CreateSaleResponse>(path('sales'), { method: 'POST', body, headers: submitKey.headers() }),
     onSuccess: (r) => {
       setResult(r);
       qc.invalidateQueries({ queryKey: ['sales'] });
@@ -174,15 +173,17 @@ export function SaleForm() {
     } catch (err) {
       if (err instanceof ApiError && (err.code === 'CREDIT_LIMIT_OVERRIDE_REQUIRED' || err.code === 'CREDIT_LIMIT_BLOCKED')) {
         setCredit((err.details as CreditDetails) ?? { decision: 'block' });
-        keyRef.current = newIdempotencyKey();
       }
+      setAlreadySaved(err instanceof ApiError && err.code === 'IDEMPOTENCY_KEY_REUSED');
       const fe = err instanceof ApiError ? Object.entries(err.fieldErrors)[0] : undefined;
       setError(fe ? fe[1] : errorMessage(err));
     }
   };
 
   const reset = () => {
-    keyRef.current = newIdempotencyKey();
+    submitKey.renew();
+    setAlreadySaved(false);
+    setError(null);
     setResult(null);
     setLines([]);
     setCustomer(null);
@@ -212,8 +213,8 @@ export function SaleForm() {
         </div>
         {s.paymentMode === 'credit' && result.balanceAfterPaise !== null ? (
           <p className="num mt-3 rounded-lg bg-navy-50 px-3 py-2 text-sm">
-            Customer balance now <strong>{inr(result.balanceAfterPaise)}</strong>
-            {s.dueDate ? <> · due {date(s.dueDate)}</> : null}
+            {t('Customer balance now')} <strong>{inr(result.balanceAfterPaise)}</strong>
+            {s.dueDate ? <> · {t('due {date}', { date: date(s.dueDate) })}</> : null}
           </p>
         ) : null}
         <div className="mt-4 flex w-full flex-col gap-2">
@@ -239,7 +240,6 @@ export function SaleForm() {
       <div className="flex flex-col gap-4">
         <ProductSearch
           onPick={(p) => {
-            keyRef.current = newIdempotencyKey();
             setLines((ls) => {
               const existing = ls.find((l) => l.productId === p.id);
               if (existing) {
@@ -264,24 +264,24 @@ export function SaleForm() {
                     <p className="flex-1 pt-2.5 font-medium">{l.name}</p>
                   ) : (
                     <Input
-                      aria-label={`Item ${i + 1} name`}
+                      aria-label={t('Item {n} name', { n: i + 1 })}
                       placeholder={t('Item name')}
                       className="flex-1"
                       value={l.name}
                       onChange={(e) => update(l.key, { name: e.target.value })}
                     />
                   )}
-                  <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${l.name || `item ${i + 1}`}`} onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}>
+                  <Button type="button" variant="ghost" size="icon" aria-label={t('Remove {name}', { name: l.name || String(i + 1) })} onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}>
                     <Trash2 />
                   </Button>
                 </div>
                 <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]">
                   <label className="flex flex-col gap-1 text-xs text-muted">
-                    Qty{l.unit ? ` (${l.unit})` : ''}
+                    {t('Qty')}{l.unit ? ` (${l.unit})` : ''}
                     <Input inputMode="decimal" className="num h-10" value={l.qty} onChange={(e) => update(l.key, { qty: e.target.value })} />
                   </label>
                   <label className="flex flex-col gap-1 text-xs text-muted">
-                    Price ₹{gstRegistered && l.gstRateBp ? (l.priceIncludesTax ? ' incl. GST' : ' + GST') : ''}
+                    {t('Price ₹')}{gstRegistered && l.gstRateBp ? (l.priceIncludesTax ? ` ${t('incl. GST')}` : ' + GST') : ''}
                     <Input inputMode="decimal" className="num h-10" value={l.price} onChange={(e) => update(l.key, { price: e.target.value })} />
                   </label>
                   <label className="flex flex-col gap-1 text-xs text-muted">
@@ -337,7 +337,6 @@ export function SaleForm() {
                 role="radio"
                 aria-checked={mode === m}
                 onClick={() => {
-                  keyRef.current = newIdempotencyKey();
                   setMode(m);
                   setCredit(null);
                 }}
@@ -354,7 +353,7 @@ export function SaleForm() {
         </fieldset>
 
         <Field id="sale-customer" label={t('Customer')} optional={mode !== 'credit'} hint={mode === 'credit' ? t('Required: the amount is added to their udhaar.') : undefined}>
-          <CustomerPicker id="sale-customer" value={customer} onChange={(c) => { keyRef.current = newIdempotencyKey(); setCustomer(c); setCredit(null); }} />
+          <CustomerPicker id="sale-customer" value={customer} onChange={(c) => { setCustomer(c); setCredit(null); }} />
         </Field>
         {!customer && mode !== 'credit' ? (
           <Field id="sale-buyer" label={t('Walk-in buyer name')} optional>
@@ -379,7 +378,7 @@ export function SaleForm() {
                     onClick={() => setDueDate(dueDate === v ? '' : v)}
                     className={cn('h-10 rounded-full border px-3 text-sm', dueDate === v ? 'border-navy-900 bg-navy-900 text-white' : 'border-line')}
                   >
-                    {d} days
+                    {t('{n} days', { n: d })}
                   </button>
                 );
               })}
@@ -412,6 +411,11 @@ export function SaleForm() {
           <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">
             {error}
           </p>
+        ) : null}
+        {alreadySaved ? (
+          <Button type="button" variant="secondary" onClick={reset}>
+            {t('Start a new sale')}
+          </Button>
         ) : null}
         <Button type="submit" size="lg" loading={submit.isPending} disabled={blocked}>
           {estimate ? `${t('Issue invoice')} · ${inr(estimate.totalPaise)}` : t('Issue invoice')}
@@ -529,14 +533,14 @@ function ProductSearch({ onPick }: { onPick: (p: ProductDto) => void }) {
               <span className="min-w-0">
                 <span className="block truncate font-medium">{p.name}</span>
                 <span className="block text-xs text-muted">
-                  {p.sku ? `${p.sku} · ` : ''}per {p.unit}
+                  {p.sku ? `${p.sku} · ` : ''}{t('per {unit}', { unit: p.unit })}
                   {p.gstRateBp ? ` · GST ${gstRateLabel(p.gstRateBp)}` : ''}
                 </span>
               </span>
               <span className="num shrink-0 font-medium">{inr(p.salePricePaise, { compactWhole: false })}</span>
             </li>
           ))}
-          {!items.length ? <li className="px-3 py-2.5 text-sm text-muted">No product matches “{debounced}”. Use “Add item not in list”.</li> : null}
+          {!items.length ? <li className="px-3 py-2.5 text-sm text-muted">{t('No product matches “{query}”. Use “Add item not in list”.', { query: debounced })}</li> : null}
         </ul>
       ) : null}
     </div>

@@ -12,6 +12,8 @@ export const SYSTEM_ACCOUNTS = [
   { code: '4000', name: 'Sales', type: 'income' },
   { code: '5000', name: 'Operating expenses', type: 'expense' },
   { code: '5100', name: 'Purchases', type: 'expense' },
+  /** Amounts the shop gives up: settlement discounts and bad debts. */
+  { code: '5200', name: 'Discounts and bad debts', type: 'expense' },
 ] as const;
 
 export type SystemAccountCode = (typeof SYSTEM_ACCOUNTS)[number]['code'];

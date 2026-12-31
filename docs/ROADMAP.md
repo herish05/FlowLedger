@@ -1,5 +1,7 @@
 # FlowLedger — Roadmap and milestone status
 
+> What to build next, and why, is in [docs/product/STRATEGY.md](product/STRATEGY.md). This page records what exists.
+
 Status key: ✅ done and tested · 🟡 partial · ⬜ not started.
 
 ## Phase 1 — Discovery and architecture ✅

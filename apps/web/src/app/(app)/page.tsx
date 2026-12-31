@@ -33,6 +33,16 @@ function alertText(message: string): string {
   return tx(message);
 }
 
+/** How each kind of recent activity looks. `reduces`: it lowers what the customer owes. */
+const ACTIVITY = {
+  udhaar: { label: l('Udhaar given'), icon: ArrowUpRight, tone: 'bg-navy-50 text-navy-900', reduces: false },
+  payment: { label: l('Payment received'), icon: ArrowDownLeft, tone: 'bg-positive-soft text-positive', reduces: true },
+  reversal: { label: l('Correction'), icon: RotateCcw, tone: 'bg-navy-50 text-muted', reduces: true },
+  payment_reversal: { label: l('Payment undone'), icon: RotateCcw, tone: 'bg-navy-50 text-muted', reduces: false },
+  refund: { label: l('Advance returned'), icon: ArrowUpRight, tone: 'bg-navy-50 text-navy-900', reduces: false },
+  discount: { label: l('Discount'), icon: ArrowDownLeft, tone: 'bg-navy-50 text-muted', reduces: true },
+} as const;
+
 export default function OverviewPage() {
   const { can, membership, user } = useOrg();
   if (!can('dashboard.read')) return <StaffHome name={user.name} org={membership.orgName} />;
@@ -182,34 +192,32 @@ function Dashboard() {
               />
             ) : (
               <ul className="divide-y divide-line">
-                {q.data.recentActivity.map((a) => (
-                  <li key={a.id}>
-                    <Link
-                      href={a.type === 'payment' ? `/customers/${a.customerId}` : `/udhaar/${a.id}`}
-                      className="flex items-center gap-3 px-5 py-3 hover:bg-navy-50/50"
-                    >
-                      <span
-                        className={cn(
-                          'flex size-9 shrink-0 items-center justify-center rounded-full',
-                          a.type === 'payment' ? 'bg-positive-soft text-positive' : a.type === 'reversal' ? 'bg-navy-50 text-muted' : 'bg-navy-50 text-navy-900',
-                        )}
-                        aria-hidden
+                {q.data.recentActivity.map((a) => {
+                  const look = ACTIVITY[a.type];
+                  const Icon = look.icon;
+                  return (
+                    <li key={a.id}>
+                      <Link
+                        href={a.type === 'payment' || a.type === 'discount' ? `/customers/${a.customerId}` : `/udhaar/${a.id}`}
+                        className="flex items-center gap-3 px-5 py-3 hover:bg-navy-50/50"
                       >
-                        {a.type === 'payment' ? <ArrowDownLeft className="size-4" /> : a.type === 'reversal' ? <RotateCcw className="size-4" /> : <ArrowUpRight className="size-4" />}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium">{a.customerName}</span>
-                        <span className="block text-xs text-muted">
-                          {a.type === 'payment' ? t('Payment received') : a.type === 'reversal' ? t('Correction') : t('Udhaar given')} · {a.reference} · {date(a.date)}
+                        <span className={cn('flex size-9 shrink-0 items-center justify-center rounded-full', look.tone)} aria-hidden>
+                          <Icon className="size-4" />
                         </span>
-                      </span>
-                      <span className={cn('num text-sm font-semibold', a.type === 'payment' && 'text-positive')}>
-                        {a.type === 'udhaar' ? '' : '−'}
-                        {inr(a.amountPaise)}
-                      </span>
-                    </Link>
-                  </li>
-                ))}
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium">{a.customerName}</span>
+                          <span className="block text-xs text-muted">
+                            {tx(look.label)} · {a.reference} · {date(a.date)}
+                          </span>
+                        </span>
+                        <span className={cn('num text-sm font-semibold', a.type === 'payment' && 'text-positive')}>
+                          {look.reduces ? '−' : ''}
+                          {inr(a.amountPaise)}
+                        </span>
+                      </Link>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </Card>
@@ -267,7 +275,7 @@ function Dashboard() {
                       <span className="truncate text-sm font-medium">{c.name}</span>
                       <span className="text-right">
                         <span className="num block text-sm font-semibold">{inr(c.balancePaise)}</span>
-                        {c.overduePaise > 0 ? <span className="num block text-xs text-danger">{inr(c.overduePaise)} overdue</span> : null}
+                        {c.overduePaise > 0 ? <span className="num block text-xs text-danger">{t('{amount} overdue', { amount: inr(c.overduePaise) })}</span> : null}
                       </span>
                     </Link>
                   </li>
@@ -422,7 +430,7 @@ function StaffHome({ name, org }: { name: string; org: string }) {
       </div>
       {can('customers.read') ? (
         <Link href="/customers" className="mt-6 inline-flex items-center gap-1 text-sm font-medium text-navy-700 hover:underline">
-          Look up a customer’s balance <ChevronRight className="size-4" />
+          {t('Look up a customer’s balance')} <ChevronRight className="size-4" />
         </Link>
       ) : null}
     </div>

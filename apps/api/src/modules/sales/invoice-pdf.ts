@@ -25,8 +25,8 @@ interface Doc {
   seller: Seller;
   buyer: { name: string | null; gstin: string | null; stateCode: string | null };
   meta: [string, string][];
-  rows: { name: string; hsn: string | null; qty: string; rate: string; taxable: number; gstRateBp: number; tax: number; total: number }[];
-  totals: { taxable: number; cgst: number; sgst: number; igst: number; roundOff: number; total: number };
+  rows: { name: string; hsn: string | null; qty: string; rate: string; discount: number; taxable: number; gstRateBp: number; tax: number; total: number }[];
+  totals: { discount: number; taxable: number; cgst: number; sgst: number; igst: number; roundOff: number; total: number };
   supplyType: 'intra_state' | 'inter_state';
   footer: string;
 }
@@ -114,7 +114,8 @@ function render(d: Doc): Promise<Buffer> {
         total: money(r.total),
       };
       doc.font(fontFor(r.name)).fontSize(9);
-      const h = Math.max(15, doc.heightOfString(r.name, { width: cols[1]!.w - 6 }) + 5);
+      const nameHeight = doc.heightOfString(r.name, { width: cols[1]!.w - 6 });
+      const h = Math.max(15, nameHeight + 5) + (r.discount ? 11 : 0);
       if (y + h > doc.page.height - doc.page.margins.bottom - 140) {
         doc.addPage();
         y = doc.page.margins.top;
@@ -125,15 +126,18 @@ function render(d: Doc): Promise<Buffer> {
         t(cells[c.k]!, x + 3, y, { size: 9, w: c.w - 6, align: c.a });
         x += c.w;
       }
+      if (r.discount) t(`Less discount ${money(r.discount)}`, left + cols[0]!.w + 3, y + nameHeight + 1, { size: 8, color: MUTED });
       y += h;
       doc.moveTo(left, y - 2).lineTo(left + width, y - 2).strokeColor(LINE).lineWidth(0.5).stroke();
     });
 
     // Totals.
     y += 8;
-    const tw = 220;
+    const tw = 260;
     const tx = left + width - tw;
-    const totalRows: [string, number][] = [['Taxable value', d.totals.taxable]];
+    const totalRows: [string, number][] = [];
+    if (d.totals.discount) totalRows.push(['Discount given (already deducted)', d.totals.discount]);
+    totalRows.push(['Taxable value', d.totals.taxable]);
     if (inter) totalRows.push(['IGST', d.totals.igst]);
     else if (d.totals.cgst || d.totals.sgst) totalRows.push(['CGST', d.totals.cgst], ['SGST', d.totals.sgst]);
     if (d.totals.roundOff) totalRows.push(['Round off', d.totals.roundOff]);
@@ -173,12 +177,14 @@ export function renderInvoicePdf(sale: SaleDto, seller: Seller): Promise<Buffer>
       hsn: i.hsnCode,
       qty: qtyLabel(i.quantityMilli, i.unit),
       rate: `${money(i.unitPricePaise)}${i.gstRateBp && i.priceIncludesTax ? ' incl.' : ''}`,
+      discount: i.discountPaise,
       taxable: i.taxablePaise,
       gstRateBp: i.gstRateBp,
       tax: i.cgstPaise + i.sgstPaise + i.igstPaise,
       total: i.totalPaise,
     })),
     totals: {
+      discount: sale.discountPaise,
       taxable: sale.taxablePaise,
       cgst: sale.cgstPaise,
       sgst: sale.sgstPaise,
@@ -212,6 +218,7 @@ export function renderCreditNotePdf(note: CreditNoteDto, sale: SaleDto, seller: 
         hsn: item?.hsnCode ?? null,
         qty: qtyLabel(n.quantityMilli, item?.unit ?? null),
         rate: item ? money(item.unitPricePaise) : '',
+        discount: 0,
         taxable: n.taxablePaise,
         gstRateBp: item?.gstRateBp ?? 0,
         tax: n.taxPaise,
@@ -219,6 +226,7 @@ export function renderCreditNotePdf(note: CreditNoteDto, sale: SaleDto, seller: 
       };
     }),
     totals: {
+      discount: 0,
       taxable: note.taxablePaise,
       cgst: note.cgstPaise,
       sgst: note.sgstPaise,

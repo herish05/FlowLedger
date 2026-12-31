@@ -200,3 +200,27 @@ describe('monthly statements (brief example)', () => {
     expect(previousMonth('2028-03-02')).toEqual({ start: '2028-02-01', end: '2028-02-29' });
   });
 });
+
+describe('voice: words that are both a number and an everyday word', () => {
+  const amount = (s: string) => parseVoiceCommand(s, 'hi-IN').amountPaise;
+  it('does not add "give" or "with" to the amount', () => {
+    expect(amount('राहुल को उधार 500 दो')).toBe(50000);
+    expect(amount('rahul ko 500 udhaar do')).toBe(50000);
+    expect(amount('ਰਾਹੁਲ ਨੂੰ 500 ਉਧਾਰ ਦੋ')).toBe(50000);
+    expect(amount('rahul ke khate mein 850 doodh ke saath udhaar likho')).toBe(85000);
+    expect(amount('rahul ko udhaar 500 rupaye do')).toBe(50000);
+  });
+  it('still reads them as numbers when they count something', () => {
+    expect(amount('rahul ko do sau rupaye udhaar')).toBe(20000);
+    expect(amount('राहुल को दो हज़ार पांच सौ रुपये उधार')).toBe(250000);
+    expect(amount('rahul ko saath rupaye udhaar')).toBe(6000);
+    expect(amount('rahul ko paanch sau do rupaye udhaar')).toBe(50200);
+    expect(parseVoiceCommand('rahul ko do kilo aata 90 rupaye udhaar', 'hi-IN').items[0]).toMatchObject({ quantity: '2', unit: 'kilo' });
+  });
+  it('asks for a check when it could be either', () => {
+    const r = parseVoiceCommand('rahul ko udhaar paanch sau do', 'hi-IN');
+    expect(r.amountPaise).toBe(50000);
+    expect(r.issues).toContain('amount_unclear');
+    expect(r.confidence).toBe('low');
+  });
+});

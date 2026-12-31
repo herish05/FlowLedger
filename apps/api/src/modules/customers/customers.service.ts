@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm';
 import {
   createCustomerSchema,
   creditLimitsSchema,
@@ -23,9 +23,12 @@ import {
   notificationLogs,
   paymentPromises,
   payments,
+  loadLedgerEntries,
+  NON_CASH_METHODS,
   type TenantTx,
 } from '@flowledger/database';
 import {
+  addDays,
   creditUtilization,
   diffDays,
   buildStatement,
@@ -33,7 +36,6 @@ import {
   formatINR,
   paiseFromDb,
   sub,
-  type LedgerEntry,
 } from '@flowledger/domain';
 import type { z } from 'zod';
 import { AuditService } from '../../common/audit';
@@ -41,6 +43,7 @@ import { DbService } from '../../common/db';
 import { AppError, forbidden, invalidState, notFound } from '../../common/errors';
 import { toNotificationDto } from '../../common/notifications';
 import { utilizationDto } from '../udhaar/udhaar.service';
+import { IdempotencyService } from '../../common/idempotency';
 import type { OrgContext } from '../../common/request-context';
 import { LedgerService } from '../udhaar/ledger.service';
 
@@ -70,13 +73,15 @@ export class CustomersService {
     private readonly db: DbService,
     private readonly ledger: LedgerService,
     private readonly audit: AuditService,
+    private readonly idempotency: IdempotencyService,
   ) {}
 
-  async create(ctx: OrgContext, input: CreateInput): Promise<CustomerDetail> {
+  async create(ctx: OrgContext, input: CreateInput, key: string): Promise<CustomerDetail & { replayed: boolean }> {
     if (input.openingBalancePaise > 0 && !ctx.permissions.has('udhaar.create')) {
       throw forbidden('Your role cannot record an opening balance');
     }
-    const id = await this.db.tx(ctx, async (tx) => {
+    const { body: { id }, replayed } = await this.db.tx(ctx, (tx) =>
+      this.idempotency.run(tx, ctx.orgId, 'customers.create', key, input, async () => {
       const [c] = await tx
         .insert(customers)
         .values({
@@ -106,12 +111,14 @@ export class CustomersService {
       });
       if (input.openingBalancePaise > 0) {
         await this.ledger.lockCustomer(tx, ctx.orgId, c.id);
+        const openingDate = this.ledger.businessDate(ctx, input.openingBalanceDate);
         const entry = await this.ledger.postDebit(tx, ctx, {
           customerId: c.id,
           kind: 'opening_balance',
           amount: input.openingBalancePaise,
-          transactionDate: input.openingBalanceDate ?? this.ledger.today(ctx),
-          dueDate: null,
+          transactionDate: openingDate,
+          // Without a due date an old balance would never count as overdue or be reminded.
+          dueDate: input.openingBalanceDueDate ?? (c.paymentTermsDays != null ? addDays(openingDate, c.paymentTermsDays) : null),
           description: 'Opening balance',
         });
         await this.audit.record(tx, {
@@ -125,9 +132,10 @@ export class CustomersService {
           ipHash: ctx.ipHash,
         });
       }
-      return c.id;
-    });
-    return this.detail(ctx, id);
+      return { id: c.id };
+    }),
+    );
+    return { ...(await this.detail(ctx, id)), replayed };
   }
 
   async list(ctx: OrgContext, q: ListQuery): Promise<Paginated<CustomerSummary>> {
@@ -196,21 +204,25 @@ export class CustomersService {
 
     const [sums] = await tx
       .select({
-        opening: sql<string>`coalesce(sum(${creditTransactions.amountPaise}) filter (where ${creditTransactions.kind} = 'opening_balance'), 0)`,
-        udhaar: sql<string>`coalesce(sum(${creditTransactions.amountPaise}) filter (where ${creditTransactions.kind} = 'udhaar'), 0)`,
-        reversals: sql<string>`coalesce(sum(${creditTransactions.amountPaise}) filter (where ${creditTransactions.kind} = 'reversal'), 0)`,
         pendingAcks: sql<number>`(count(*) filter (where ${creditTransactions.kind} = 'udhaar' and ${creditTransactions.status} = 'posted' and ${creditTransactions.ackStatus} = 'pending'))::int`,
         acknowledged: sql<number>`(count(*) filter (where ${creditTransactions.ackStatus} = 'acknowledged'))::int`,
       })
       .from(creditTransactions)
       .where(and(eq(creditTransactions.orgId, ctx.orgId), eq(creditTransactions.customerId, id)));
     const [pay] = await tx
-      .select({
-        total: sql<string>`coalesce(sum(${payments.amountPaise}), 0)`,
-        last: sql<string | null>`max(${payments.paymentDate})`,
-      })
+      .select({ last: sql<string | null>`max(${payments.paymentDate})` })
       .from(payments)
-      .where(and(eq(payments.orgId, ctx.orgId), eq(payments.customerId, id), eq(payments.verificationStatus, 'verified')));
+      .where(
+        and(
+          eq(payments.orgId, ctx.orgId),
+          eq(payments.customerId, id),
+          eq(payments.verificationStatus, 'verified'),
+          isNull(payments.reversedAt),
+          notInArray(payments.method, [...NON_CASH_METHODS]),
+        ),
+      );
+    // The same totals as the statement below it on the page.
+    const { totals } = buildStatement(await loadLedgerEntries(tx, ctx.orgId, id));
     const disputes = await tx
       .select({ status: customerDisputes.status })
       .from(customerDisputes)
@@ -224,7 +236,7 @@ export class CustomersService {
 
     // Fully settled entries and the date the final payment towards them was dated.
     const settled = await tx.execute<{ due_date: string | null; settled_date: string }>(sql`
-      select ct.due_date, coalesce(max(p.payment_date) filter (where p.method <> 'credit_note'), max(p.payment_date)) as settled_date
+      select ct.due_date, coalesce(max(p.payment_date) filter (where p.method not in ('credit_note', 'waiver')), max(p.payment_date)) as settled_date
       from credit_transactions ct
       join payment_allocations pa on pa.credit_transaction_id = ct.id and pa.voided_at is null
       join payments p on p.id = pa.payment_id
@@ -271,10 +283,10 @@ export class CustomersService {
       reminderChannel: c.reminderChannel,
       remindersOptedOut: c.remindersOptedOutAt !== null,
       totals: {
-        openingBalancePaise: paiseFromDb(sums?.opening),
-        totalUdhaarPaise: paiseFromDb(sums?.udhaar),
-        totalPaymentsPaise: paiseFromDb(pay?.total),
-        totalReversalsPaise: paiseFromDb(sums?.reversals),
+        openingBalancePaise: totals.openingBalance,
+        totalUdhaarPaise: totals.totalUdhaar,
+        totalPaymentsPaise: totals.totalPayments,
+        totalReversalsPaise: totals.totalReversals,
         unappliedPaise: exposure.unapplied,
         openEntries: exposure.openItems.length,
         oldestOverdueDays: exposure.oldestOverdueDays,
@@ -514,40 +526,8 @@ export async function customerStatementInTx(tx: TenantTx, orgId: string, id: str
   {
       const [c] = await tx.select({ id: customers.id }).from(customers).where(and(eq(customers.orgId, orgId), eq(customers.id, id)));
       if (!c) throw notFound('Customer');
-      const txs = await tx
-        .select()
-        .from(creditTransactions)
-        .where(and(eq(creditTransactions.orgId, orgId), eq(creditTransactions.customerId, id)));
-      const pays = await tx
-        .select()
-        .from(payments)
-        .where(and(eq(payments.orgId, orgId), eq(payments.customerId, id), eq(payments.verificationStatus, 'verified')));
-      const ack = new Map(txs.map((t) => [t.id, t.ackStatus]));
-      const entries: LedgerEntry[] = [
-        ...txs.map((t) => ({
-          id: t.id,
-          kind: t.kind,
-          date: t.transactionDate,
-          createdAt: t.createdAt.toISOString(),
-          reference: t.reference,
-          description: t.description,
-          amount: t.amountPaise,
-          reversed: t.status === 'reversed',
-        })),
-        ...pays.map((p) => ({
-          id: p.id,
-          // Sales credit notes reduce the balance as adjustments, not as money received.
-          kind: p.method === 'credit_note' ? ('reversal' as const) : ('payment' as const),
-          date: p.paymentDate,
-          createdAt: p.createdAt.toISOString(),
-          reference: p.reference,
-          description:
-            p.method === 'credit_note'
-              ? (p.notes ?? 'Credit note (goods returned)')
-              : `${p.method.replace('_', ' ').toUpperCase()} payment${p.externalReference ? ` (ref ${p.externalReference})` : ''}`,
-          amount: p.amountPaise,
-        })),
-      ];
+      const entries = await loadLedgerEntries(tx, orgId, id);
+      const extra = new Map(entries.map((e) => [e.id, e]));
       const { rows, totals } = buildStatement(entries);
       return {
         customerId: id,
@@ -562,7 +542,9 @@ export async function customerStatementInTx(tx: TenantTx, orgId: string, id: str
           creditPaise: r.credit,
           balancePaise: r.balance,
           reversed: Boolean(r.reversed),
-          ackStatus: r.kind === 'payment' ? null : (ack.get(r.id) ?? null),
+          ackStatus: extra.get(r.id)!.ackStatus,
+          source: extra.get(r.id)!.source,
+          method: extra.get(r.id)!.method,
         })),
         totals: {
           openingBalancePaise: totals.openingBalance,

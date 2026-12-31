@@ -22,9 +22,9 @@ const DATASETS: Record<string, { label: string; query: (org: string) => SQL }> =
       where ct.org_id = '${o}' order by ct.transaction_date, ct.created_at`),
   },
   payments: {
-    label: 'Payments received (and credit-note settlements)',
+    label: 'Payments received (with credit-note settlements and discounts)',
     query: (o) => sql.raw(`select p.reference, c.name as customer, ${rs('p.amount_paise')} as amount_rupees, ${rs('p.unapplied_paise')} as advance_rupees, p.method,
-      p.payment_date, p.external_reference, p.verification_status, p.created_at from payments p join customers c on c.id = p.customer_id
+      p.payment_date, p.external_reference, p.verification_status, p.reversed_at, p.reversal_reason, p.created_at from payments p join customers c on c.id = p.customer_id
       where p.org_id = '${o}' order by p.payment_date, p.created_at`),
   },
   invoices: {
@@ -57,7 +57,7 @@ const DATASETS: Record<string, { label: string; query: (org: string) => SQL }> =
   },
   supplier_payments: {
     label: 'Payments to suppliers',
-    query: (o) => sql.raw(`select p.reference, s.name as supplier, ${rs('p.amount_paise')} as amount_rupees, p.method, p.payment_date, p.external_reference
+    query: (o) => sql.raw(`select p.reference, s.name as supplier, ${rs('p.amount_paise')} as amount_rupees, p.method, p.payment_date, p.external_reference, p.reversed_at, p.reversal_reason
       from supplier_payments p join suppliers s on s.id = p.supplier_id where p.org_id = '${o}' order by p.payment_date`),
   },
   expenses: {

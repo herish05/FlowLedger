@@ -69,8 +69,8 @@ const POSSESSIVE = set('de', 'da', 'di', 'dey', 'ke', 'ka', 'ki', "'s", 'ne', 'k
 const HONORIFIC = set('ji', 'jee', 'sahab', 'saab', 'sahib', 'bhaiya', 'bhai', 'veer', 'ji,', 'जी', 'साहब', 'भैया', 'भाई', 'ਜੀ', 'ਸਾਹਿਬ', 'ਵੀਰ', 'ਭਾਈ');
 const FILLER = set('to', 'for', 'in', 'into', 'the', 'a', 'an', 'of', 'please', 'plz', 'kindly', 'and', 'on',
   'vich', 'ch', 'wich', 'mein', 'me', 'main', 'par', 'te', 'ate', 'aur', 'or', 'baad', 'bad', 'ka', 'kar', 'karo', 'kardo', 'kar', 'do', 'dena',
-  'dedo', 'diyo', 'deo', 'hai', 'he', 'h', 'kiye', 'kitte', 'kite', 'gaye', 'gaya', 'ho', 'hun', 'rupay', 'wala', 'wale', 'sirf', 'bas',
-  'में', 'पर', 'और', 'कर', 'करो', 'दो', 'दे', 'देना', 'है', 'किए', 'किये', 'गए', 'बाद', 'वाले', 'बस',
+  'dedo', 'saath', 'sath', 'tera', 'diyo', 'deo', 'hai', 'he', 'h', 'kiye', 'kitte', 'kite', 'gaye', 'gaya', 'ho', 'hun', 'rupay', 'wala', 'wale', 'sirf', 'bas',
+  'साथ', 'ਨਾਲ', 'ਦੋ', 'में', 'पर', 'और', 'कर', 'करो', 'दो', 'दे', 'देना', 'है', 'किए', 'किये', 'गए', 'बाद', 'वाले', 'बस',
   'ਵਿੱਚ', 'ਵਿਚ', 'ਚ', 'ਤੇ', 'ਅਤੇ', 'ਕਰ', 'ਕਰੋ', 'ਦਿਓ', 'ਹੈ', 'ਕੀਤੇ', 'ਗਏ', 'ਬਾਅਦ', 'ਵਾਲੇ', 'ਬੱਸ');
 const NEXT = set('agle', 'agla', 'next', 'अगले', 'अगला', 'ਅਗਲੇ', 'ਅਗਲਾ');
 const RELATIVE_DAY: Record<string, number> = nfcKeys({ kal: 1, tomorrow: 1, कल: 1, ਕੱਲ੍ਹ: 1, ਭਲਕੇ: 1, parson: 2, parso: 2, परसों: 2, ਪਰਸੋਂ: 2 });
@@ -140,12 +140,28 @@ export function tokenize(transcript: string): string[] {
 const isDigits = (t: string) => /^\d+(\.\d{1,2})?$/.test(t);
 const isNumberToken = (t: string) => isDigits(t) || t in NUMBER_WORDS || t in MULTIPLIERS || t in FRACTIONS;
 
+/** Number words that are also everyday words: "do" (two / give), "saath" (sixty / with), "tera" (thirteen / your). */
+const DOUBLE_MEANING = set('do', 'दो', 'ਦੋ', 'saath', 'sath', 'tera');
+const countsSomething = (t: string | undefined) =>
+  t !== undefined && (t in MULTIPLIERS || t in DURATION || CURRENCY.has(t) || UNITS.has(t) || PAISE.has(t));
+
+/** "500 do" means "give 500", not 502: such a word is a number only when something countable follows it. */
+function isNumberAt(tokens: string[], i: number): boolean {
+  const t = tokens[i];
+  if (t === undefined || !isNumberToken(t)) return false;
+  if (!DOUBLE_MEANING.has(t)) return true;
+  const prev = tokens[i - 1];
+  return !(prev && isDigits(prev)) && countsSomething(tokens[i + 1]);
+}
+
 interface NumberGroup {
   start: number;
   end: number; // inclusive
   /** Value in paise, or null when the words could not be evaluated safely. */
   paise: number | null;
   wordsOnly: boolean;
+  /** A word that may or may not belong to the number follows it. */
+  doubtful: boolean;
 }
 
 /** Evaluate a run of number tokens (quarter-unit arithmetic, no floats). */
@@ -201,7 +217,7 @@ function findNumberGroups(tokens: string[]): NumberGroup[] {
   const groups: NumberGroup[] = [];
   let i = 0;
   while (i < tokens.length) {
-    if (!isNumberToken(tokens[i]!)) {
+    if (!isNumberAt(tokens, i)) {
       i++;
       continue;
     }
@@ -209,16 +225,18 @@ function findNumberGroups(tokens: string[]): NumberGroup[] {
     while (i < tokens.length) {
       const t = tokens[i]!;
       const prev = tokens[i - 1];
-      if (isNumberToken(t)) {
+      if (isNumberAt(tokens, i)) {
         // Two plain digit tokens in a row are two different numbers ("850 300").
         if (i > start && isDigits(t) && prev && isDigits(prev)) break;
         i++;
-      } else if (['aur', 'and', 'te', 'ate', 'और', 'ਅਤੇ', 'ਤੇ'].includes(t) && prev && prev in MULTIPLIERS && tokens[i + 1] && !isDigits(tokens[i + 1]!) && isNumberToken(tokens[i + 1]!)) {
+      } else if (['aur', 'and', 'te', 'ate', 'और', 'ਅਤੇ', 'ਤੇ'].includes(t) && prev && prev in MULTIPLIERS && tokens[i + 1] && !isDigits(tokens[i + 1]!) && isNumberAt(tokens, i + 1)) {
         i++; // "ek hazaar aur paanch sau"
       } else break;
     }
     const slice = tokens.slice(start, i).filter((t) => isNumberToken(t));
-    groups.push({ start, end: i - 1, paise: evaluate(slice), wordsOnly: !slice.some(isDigits) });
+    // "paanch sau do" can be "give 500" or "502": keep 500, but ask the shopkeeper to check it.
+    const doubtful = i < tokens.length && DOUBLE_MEANING.has(tokens[i]!) && !isDigits(tokens[i - 1]!);
+    groups.push({ start, end: i - 1, paise: evaluate(slice), wordsOnly: !slice.some(isDigits), doubtful });
   }
   return groups;
 }
@@ -274,6 +292,7 @@ export function parseVoiceCommand(transcript: string, language: VoiceLanguage): 
       unclear = true;
       continue;
     }
+    if (g.doubtful) unclear = true;
     const currencyNear = (next && CURRENCY.has(next)) || (prev && CURRENCY.has(prev));
     if (next && CURRENCY.has(next)) used.add(g.end + 1);
     if (prev && CURRENCY.has(prev)) used.add(g.start - 1);

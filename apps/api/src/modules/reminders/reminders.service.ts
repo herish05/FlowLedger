@@ -5,20 +5,25 @@ import {
   messagingWebhookSchema,
   type NotificationLogDto,
   type Paginated,
+  type ReminderToSendDto,
   type UpcomingReminderDto,
 } from '@flowledger/contracts';
-import { customers, notificationLogs, organizations, reminderContext } from '@flowledger/database';
+import { creditTransactions, customers, notificationLogs, organizations, reminderContext, reminderTemplateKey, reminderText, type TenantTx } from '@flowledger/database';
 import { addDays, localDateInZone, projectUpcomingReminders } from '@flowledger/domain';
+import type { MessagingProvider } from '@flowledger/messaging';
 import type { z } from 'zod';
 import { AuditService } from '../../common/audit';
 import { APP_CONFIG, type AppConfig } from '../../common/config';
-import { hmacHex, safeEqualHex } from '../../common/crypto';
+import { hmacHex, maskPhone, safeEqualHex } from '../../common/crypto';
 import { DbService } from '../../common/db';
 import { AppError, invalidState, notFound } from '../../common/errors';
-import { toNotificationDto } from '../../common/notifications';
+import { SENT_BY_SHOP, toNotificationDto } from '../../common/notifications';
 import type { OrgContext } from '../../common/request-context';
+import { MESSAGING_PROVIDER } from '../messaging/messaging.module';
 
 const IS_REMINDER = sql`${notificationLogs.dedupeKey} like 'reminder:%'`;
+/** A reminder the shop did not send stays on its list this long. */
+const KEEP_LISTED_DAYS = 7;
 const WEBHOOK_TOLERANCE_MS = 5 * 60 * 1000;
 
 @Injectable()
@@ -27,6 +32,7 @@ export class RemindersService {
     private readonly db: DbService,
     private readonly audit: AuditService,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @Inject(MESSAGING_PROVIDER) private readonly messaging: MessagingProvider,
   ) {}
 
   list(ctx: OrgContext, q: z.output<typeof listRemindersQuery>): Promise<Paginated<NotificationLogDto>> {
@@ -50,6 +56,92 @@ export class RemindersService {
     });
   }
 
+  /** Customers who agreed to reminders and have udhaar with a date on it. Nobody else can get one. */
+  private remindable(tx: TenantTx, orgId: string, customerId?: string) {
+    return tx
+      .select()
+      .from(customers)
+      .where(
+        and(
+          eq(customers.orgId, orgId),
+          customerId ? eq(customers.id, customerId) : undefined,
+          isNull(customers.archivedAt),
+          isNull(customers.remindersOptedOutAt),
+          eq(customers.remindersEnabled, true),
+          eq(customers.contactConsent, true),
+          sql`exists (select 1 from ${creditTransactions} t where t.org_id = ${customers.orgId} and t.customer_id = ${customers.id} and t.status = 'posted' and t.due_date is not null)`,
+        ),
+      );
+  }
+
+  /**
+   * Reminders for the shop to send itself: the customer's reminder day came in the last week, nothing has
+   * gone out since, and their channel is not connected for automatic sending.
+   */
+  toSend(ctx: OrgContext, customerId?: string): Promise<{ items: ReminderToSendDto[] }> {
+    return this.db.tx(ctx, async (tx) => {
+      const [org] = await tx.select().from(organizations).where(eq(organizations.id, ctx.orgId));
+      if (!org) throw notFound('Business');
+      if (!org.remindersEnabled) return { items: [] };
+      const today = localDateInZone(new Date(), org.timezone);
+      const items: ReminderToSendDto[] = [];
+      for (const c of await this.remindable(tx, ctx.orgId, customerId)) {
+        if (!c.phone || this.messaging.supports(c.reminderChannel ?? org.reminderChannel)) continue;
+        const { ctx: rctx, settings } = await reminderContext(tx, org, c, today);
+        const due = projectUpcomingReminders({ ...rctx, hasPhone: true, lastReminderDate: rctx.lastReminderDate ?? null }, settings.rules, addDays(today, 1 - KEEP_LISTED_DAYS), today).at(-1);
+        const rule = due && settings.rules.find((r) => r.key === due.ruleKey);
+        if (!due || !rule) continue;
+        // A "due on Friday" note is wrong on Saturday: once the day has passed, use the later wording.
+        const oldest = rctx.items.map((i) => i.dueDate).filter((d): d is string => !!d).sort()[0]!;
+        const key = oldest < today ? 'reminder.overdue' : oldest === today ? 'reminder.on_due' : reminderTemplateKey(rule);
+        items.push({ customerId: c.id, customerName: c.name, phone: c.phone, dueAmountPaise: due.dueAmount, since: due.date, message: reminderText(key, org, c, rctx, due.dueAmount) });
+      }
+      items.sort((a, b) => b.dueAmountPaise - a.dueAmountPaise);
+      return { items };
+    });
+  }
+
+  /** The shopkeeper opened a reminder in their own WhatsApp. Counts as today's reminder, so nobody is asked twice. */
+  async openedByShop(ctx: OrgContext, customerId: string): Promise<{ ok: true }> {
+    const item = (await this.toSend(ctx, customerId)).items[0];
+    return this.db.tx(ctx, async (tx) => {
+      const [org] = await tx.select().from(organizations).where(eq(organizations.id, ctx.orgId));
+      const today = localDateInZone(new Date(), org!.timezone);
+      if (!item) return { ok: true as const }; // already handled, or paid in the meantime
+      const now = new Date();
+      const [log] = await tx
+        .insert(notificationLogs)
+        .values({
+          orgId: ctx.orgId,
+          customerId,
+          channel: 'whatsapp',
+          templateKey: 'reminder.by_shop',
+          dedupeKey: `reminder:${customerId}:${today}`,
+          recipientMasked: maskPhone(item.phone),
+          body: item.message,
+          status: 'sent',
+          sentAt: now,
+          provider: SENT_BY_SHOP,
+          attempts: 1,
+        })
+        .onConflictDoNothing()
+        .returning({ id: notificationLogs.id });
+      if (log) {
+        await this.audit.record(tx, {
+          orgId: ctx.orgId,
+          actorType: 'user',
+          actorUserId: ctx.userId,
+          action: 'reminder.opened_by_shop',
+          entityType: 'customer',
+          entityId: customerId,
+          summary: `Opened a payment reminder for ${item.customerName} in WhatsApp`,
+          ipHash: ctx.ipHash,
+        });
+      }
+      return { ok: true as const };
+    });
+  }
+
   /**
    * Reminders that would go out in the next `days` days if nothing is paid, using exactly the rules
    * the worker applies. A projection only: the worker re-checks the live balance before sending.
@@ -61,18 +153,7 @@ export class RemindersService {
       if (!org.remindersEnabled) return { remindersEnabled: false, items: [] };
       const today = localDateInZone(new Date(), org.timezone);
       const end = addDays(today, days - 1);
-      const list = await tx
-        .select()
-        .from(customers)
-        .where(
-          and(
-            eq(customers.orgId, ctx.orgId),
-            isNull(customers.archivedAt),
-            isNull(customers.remindersOptedOutAt),
-            eq(customers.remindersEnabled, true),
-            eq(customers.contactConsent, true),
-          ),
-        );
+      const list = await this.remindable(tx, ctx.orgId);
       const todays = await tx
         .select({ customerId: notificationLogs.customerId })
         .from(notificationLogs)

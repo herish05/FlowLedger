@@ -88,7 +88,7 @@ function SuppliersList() {
                     </span>
                     <span className="text-right">
                       <span className={cn('num block font-semibold', s.payablePaise < 0 && 'text-positive', s.payablePaise === 0 && 'text-subtle')}>
-                        {s.payablePaise < 0 ? `${inr(-s.payablePaise)} adv.` : inr(s.payablePaise)}
+                        {s.payablePaise < 0 ? t('{amount} adv.', { amount: inr(-s.payablePaise) }) : inr(s.payablePaise)}
                       </span>
                       {s.overduePaise > 0 ? <span className="num block text-xs font-medium text-danger">{t('{amount} overdue', { amount: inr(s.overduePaise) })}</span> : null}
                     </span>
@@ -111,6 +111,6 @@ function SuppliersList() {
 
 export default function SuppliersPage() {
   const { can } = useOrg();
-  if (!can('suppliers.read')) return <NoAccess what="suppliers" />;
+  if (!can('suppliers.read')) return <NoAccess />;
   return <Suspense><SuppliersList /></Suspense>;
 }

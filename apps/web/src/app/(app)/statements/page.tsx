@@ -15,7 +15,7 @@ function StatementsView() {
   const { can, settings } = useOrg();
   const [p, setP] = useListParams({ open: '', customerId: '' });
   const [generating, setGenerating] = React.useState(false);
-  if (!can('udhaar.read')) return <NoAccess what="statements" />;
+  if (!can('udhaar.read')) return <NoAccess />;
   return (
     <div>
       <PageHeader

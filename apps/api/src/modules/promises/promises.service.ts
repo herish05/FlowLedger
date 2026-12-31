@@ -7,7 +7,7 @@ import {
   type Paginated,
   type PromiseDto,
 } from '@flowledger/contracts';
-import { customers, paymentPromises, type TenantTx } from '@flowledger/database';
+import { customerBalance, customers, paymentPromises, type TenantTx } from '@flowledger/database';
 import { evaluatePromise, formatINR, formatLocalDate, type LocalDate } from '@flowledger/domain';
 import type { z } from 'zod';
 import { AuditService } from '../../common/audit';
@@ -73,6 +73,7 @@ export class PromisesService {
       const customer = await this.ledger.lockCustomer(tx, ctx.orgId, input.customerId);
       const today = this.ledger.today(ctx);
       if (input.promisedDate < today) throw new AppError('VALIDATION_FAILED', 400, 'The promised date cannot be in the past');
+      if ((await customerBalance(tx, ctx.orgId, customer.id)) <= 0) throw invalidState(`${customer.name} does not owe anything, so there is nothing to promise`);
       const [p] = await tx
         .insert(paymentPromises)
         .values({

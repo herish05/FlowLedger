@@ -150,18 +150,18 @@ export default function PortalAccountPage() {
                   <li key={p.id} className="flex items-center justify-between gap-3 px-4 py-3">
                     <div className="min-w-0">
                       <p className="font-medium">{tx(METHOD_LABELS[p.method] ?? p.method)} · {date(p.date)}</p>
-                      <p className="text-xs text-muted">{p.reference}</p>
+                      <p className="text-xs text-muted">{p.reference}{p.reversed ? ` · ${t('Undone')}` : ''}</p>
                     </div>
                     <div className="flex items-center gap-1">
-                      <span className="num font-semibold text-positive">{inr(p.amountPaise)}</span>
-                      <Button
+                      <span className={cn('num font-semibold', p.reversed ? 'text-muted line-through' : 'text-positive')}>{inr(p.amountPaise)}</span>
+                      {!p.reversed && p.method !== 'waiver' ? <Button
                         size="sm"
                         variant="ghost"
                         aria-label={t('Download receipt {ref}', { ref: p.reference })}
                         onClick={() => downloadFile(`/portal/accounts/${customerId}/payments/${p.id}/receipt`, `receipt-${p.reference}.pdf`).catch((e) => toast.error(errorMessage(e)))}
                       >
                         <Download /> <span className="hidden sm:inline">{t('Receipt')}</span>
-                      </Button>
+                      </Button> : null}
                     </div>
                   </li>
                 ))}

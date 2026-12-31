@@ -31,49 +31,70 @@ const paise = (name: string) => bigint(name, { mode: 'number' });
 
 // ---------------------------------------------------------------- Identity & tenancy
 
-export const organizations = pgTable('organizations', {
-  id: id(),
-  name: text('name').notNull(),
-  city: text('city'),
-  timezone: text('timezone').notNull().default('Asia/Kolkata'),
-  currency: text('currency').notNull().default('INR'),
-  creditPolicyMode: text('credit_policy_mode', { enum: ['warn', 'require_override', 'block'] }).notNull().default('warn'),
-  remindersEnabled: boolean('reminders_enabled').notNull().default(true),
-  /** Minutes from local midnight. Default quiet hours 21:00–09:00. */
-  quietHoursStart: integer('quiet_hours_start').notNull().default(1260),
-  quietHoursEnd: integer('quiet_hours_end').notNull().default(540),
-  defaultPaymentTermsDays: integer('default_payment_terms_days'),
-  // Business details printed on statements (and invoices later).
-  address: text('address'),
-  phone: text('phone'),
-  gstin: text('gstin'),
-  // Credit utilisation warning thresholds (percent of limit).
-  creditWarnPct: integer('credit_warn_pct').notNull().default(70),
-  creditNearPct: integer('credit_near_pct').notNull().default(90),
-  /** Reminder offsets in days relative to the due date (negative = before). Business default. */
-  reminderOffsets: integer('reminder_offsets').array().notNull().default(sql`'{-3,0,3,7}'::integer[]`),
-  /** Never send two reminders to one customer within this many days. */
-  reminderMinGapDays: integer('reminder_min_gap_days').notNull().default(2),
-  reminderChannel: text('reminder_channel', { enum: ['sms', 'whatsapp', 'email'] }).notNull().default('sms'),
-  monthlyStatementsEnabled: boolean('monthly_statements_enabled').notNull().default(true),
-  // Invoicing (Phase 4B). The seller's state comes from the GSTIN when there is one.
-  stateCode: text('state_code'),
-  invoicePrefix: text('invoice_prefix').notNull().default('INV'),
-  creditNotePrefix: text('credit_note_prefix').notNull().default('CN'),
-  roundInvoiceTotals: boolean('round_invoice_totals').notNull().default(true),
-  // Customer portal (Phase 6): customers sign in with an OTP to their phone and see this shop's ledger.
-  portalEnabled: boolean('portal_enabled').notNull().default(true),
-  /** The shop's UPI ID (VPA) for pay links in the portal. Payments are never auto-confirmed. */
-  upiVpa: text('upi_vpa'),
-  // TrustScore: grace days before a payment counts as late, and the code customers use to share their profile.
-  trustGraceDays: integer('trust_grace_days').notNull().default(3),
-  /** Every member must have two-step verification on to use this business. */
-  requireMfa: boolean('require_mfa').notNull().default(false),
-  trustShareCode: text('trust_share_code'),
-  status: text('status', { enum: ['active', 'suspended', 'closed'] }).notNull().default('active'),
-  createdAt: createdAt(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-});
+export const organizations = pgTable(
+  'organizations',
+  {
+    id: id(),
+    name: text('name').notNull(),
+    city: text('city'),
+    timezone: text('timezone').notNull().default('Asia/Kolkata'),
+    currency: text('currency').notNull().default('INR'),
+    creditPolicyMode: text('credit_policy_mode', { enum: ['warn', 'require_override', 'block'] }).notNull().default('warn'),
+    remindersEnabled: boolean('reminders_enabled').notNull().default(true),
+    /** Minutes from local midnight. Default quiet hours 21:00–09:00. */
+    quietHoursStart: integer('quiet_hours_start').notNull().default(1260),
+    quietHoursEnd: integer('quiet_hours_end').notNull().default(540),
+    defaultPaymentTermsDays: integer('default_payment_terms_days'),
+    // Business details printed on statements (and invoices later).
+    address: text('address'),
+    phone: text('phone'),
+    gstin: text('gstin'),
+    // Credit utilisation warning thresholds (percent of limit).
+    creditWarnPct: integer('credit_warn_pct').notNull().default(70),
+    creditNearPct: integer('credit_near_pct').notNull().default(90),
+    /** Reminder offsets in days relative to the due date (negative = before). Business default. */
+    reminderOffsets: integer('reminder_offsets').array().notNull().default(sql`'{-3,0,3,7}'::integer[]`),
+    /** Never send two reminders to one customer within this many days. */
+    reminderMinGapDays: integer('reminder_min_gap_days').notNull().default(2),
+    reminderChannel: text('reminder_channel', { enum: ['sms', 'whatsapp', 'email'] }).notNull().default('sms'),
+    monthlyStatementsEnabled: boolean('monthly_statements_enabled').notNull().default(true),
+    // Invoicing (Phase 4B). The seller's state comes from the GSTIN when there is one.
+    stateCode: text('state_code'),
+    invoicePrefix: text('invoice_prefix').notNull().default('INV'),
+    creditNotePrefix: text('credit_note_prefix').notNull().default('CN'),
+    roundInvoiceTotals: boolean('round_invoice_totals').notNull().default(true),
+    // Customer portal (Phase 6): customers sign in with an OTP to their phone and see this shop's ledger.
+    portalEnabled: boolean('portal_enabled').notNull().default(true),
+    /** The shop's UPI ID (VPA) for pay links in the portal. Payments are never auto-confirmed. */
+    upiVpa: text('upi_vpa'),
+    // TrustScore: grace days before a payment counts as late, and the code customers use to share their profile.
+    trustGraceDays: integer('trust_grace_days').notNull().default(3),
+    /** Every member must have two-step verification on to use this business. */
+    requireMfa: boolean('require_mfa').notNull().default(false),
+    trustShareCode: text('trust_share_code'),
+    status: text('status', { enum: ['active', 'suspended', 'closed'] }).notNull().default('active'),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('organizations_trust_share_code_uq').on(t.trustShareCode),
+    check(
+      'organizations_credit_thresholds_valid',
+      sql`${t.creditWarnPct} between 1 and 99 and ${t.creditNearPct} between 1 and 99 and ${t.creditWarnPct} < ${t.creditNearPct}`,
+    ),
+    check(
+      'organizations_reminder_offsets_valid',
+      sql`cardinality(${t.reminderOffsets}) between 1 and 10 and -30 <= all (${t.reminderOffsets}) and 90 >= all (${t.reminderOffsets})`,
+    ),
+    check('organizations_state_code_valid', sql`${t.stateCode} is null or ${t.stateCode} ~ '^[0-9]{2}$'`),
+    check(
+      'organizations_invoice_prefixes_valid',
+      sql`${t.invoicePrefix} ~ '^[A-Z0-9]{1,4}$' and ${t.creditNotePrefix} ~ '^[A-Z0-9]{1,4}$' and ${t.invoicePrefix} <> ${t.creditNotePrefix}`,
+    ),
+    check('organizations_upi_vpa_valid', sql`${t.upiVpa} is null or ${t.upiVpa} ~ '^[A-Za-z0-9._-]{2,200}@[A-Za-z][A-Za-z0-9]{1,63}$'`),
+    check('organizations_trust_grace_valid', sql`${t.trustGraceDays} between 0 and 15`),
+  ],
+);
 
 export const branches = pgTable(
   'branches',
@@ -188,7 +209,13 @@ export const customers = pgTable(
   (t) => [
     index('customers_org_name_idx').on(t.orgId, sql`lower(${t.name})`),
     index('customers_org_phone_idx').on(t.orgId, t.phone),
+    /** The portal finds a person's accounts by phone across shops. */
+    index('customers_phone_portal_idx').on(t.phone).where(sql`${t.archivedAt} is null and ${t.phone} is not null`),
     uniqueIndex('customers_org_ref_uq').on(t.orgId, t.customerReference).where(sql`${t.customerReference} is not null`),
+    check(
+      'customers_reminder_offsets_valid',
+      sql`${t.reminderOffsets} is null or (cardinality(${t.reminderOffsets}) between 1 and 10 and -30 <= all (${t.reminderOffsets}) and 90 >= all (${t.reminderOffsets}))`,
+    ),
     check('customers_credit_limit_nonneg', sql`${t.creditLimitPaise} is null or ${t.creditLimitPaise} >= 0`),
   ],
 );
@@ -203,7 +230,11 @@ export const creditTransactions = pgTable(
     branchId: uuid('branch_id').references(() => branches.id),
     customerId: uuid('customer_id').notNull().references(() => customers.id),
     reference: text('reference').notNull(),
-    kind: text('kind', { enum: ['opening_balance', 'udhaar', 'reversal'] }).notNull(),
+    /**
+     * Debits: opening_balance, udhaar, payment_reversal (a payment undone, so the money is owed again) and
+     * refund (an advance handed back). Credit: reversal (an entry undone).
+     */
+    kind: text('kind', { enum: ['opening_balance', 'udhaar', 'reversal', 'payment_reversal', 'refund'] }).notNull(),
     amountPaise: paise('amount_paise').notNull(),
     transactionDate: date('transaction_date', { mode: 'string' }).notNull(),
     dueDate: date('due_date', { mode: 'string' }),
@@ -219,6 +250,10 @@ export const creditTransactions = pgTable(
     ackMethod: text('ack_method', { enum: ['link', 'otp', 'staff_assisted', 'portal', 'qr'] }),
     acknowledgedAt: timestamp('acknowledged_at', { withTimezone: true }),
     reversesId: uuid('reverses_id').references((): AnyPgColumn => creditTransactions.id),
+    /** The payment undone by a 'payment_reversal' entry. */
+    reversesPaymentId: uuid('reverses_payment_id').references((): AnyPgColumn => payments.id),
+    /** How a 'refund' was handed back (cash, upi, ...). */
+    settlementMethod: text('settlement_method', { enum: ['cash', 'upi', 'bank_transfer', 'card', 'cheque', 'other'] }),
     creditOverride: jsonb('credit_override'),
     journalEntryId: uuid('journal_entry_id').references(() => journalEntries.id),
     createdBy: uuid('created_by').notNull().references(() => users.id),
@@ -230,6 +265,11 @@ export const creditTransactions = pgTable(
     index('credit_tx_customer_idx').on(t.orgId, t.customerId, t.transactionDate),
     index('credit_tx_due_idx').on(t.orgId, t.dueDate).where(sql`${t.status} = 'posted'`),
     index('credit_tx_ack_idx').on(t.orgId, t.ackStatus),
+    uniqueIndex('credit_tx_reverses_payment_uq').on(t.reversesPaymentId).where(sql`${t.reversesPaymentId} is not null`),
+    index('credit_tx_money_back_idx').on(t.orgId, t.transactionDate).where(sql`${t.kind} in ('payment_reversal', 'refund')`),
+    check('credit_tx_kind', sql`${t.kind} in ('opening_balance', 'udhaar', 'reversal', 'payment_reversal', 'refund')`),
+    check('credit_tx_payment_reversal_link', sql`(${t.kind} = 'payment_reversal') = (${t.reversesPaymentId} is not null)`),
+    check('credit_tx_refund_method', sql`(${t.kind} = 'refund') = (${t.settlementMethod} is not null)`),
     check('credit_tx_amount_positive', sql`${t.amountPaise} > 0`),
     check('credit_tx_reversal_link', sql`(${t.kind} = 'reversal') = (${t.reversesId} is not null)`),
     check('credit_tx_due_after_tx', sql`${t.dueDate} is null or ${t.dueDate} >= ${t.transactionDate}`),
@@ -320,7 +360,10 @@ export const customerDisputes = pgTable(
     uniqueIndex('disputes_one_open_per_tx')
       .on(t.creditTransactionId)
       .where(sql`${t.status} in ('open', 'under_review') and ${t.creditTransactionId} is not null`),
-    check('disputes_has_subject', sql`${t.creditTransactionId} is not null or ${t.statementId} is not null`),
+    check(
+      'disputes_has_subject',
+      sql`${t.creditTransactionId} is not null or ${t.statementId} is not null or ${t.reason} = 'wrong_customer'`,
+    ),
   ],
 );
 
@@ -386,8 +429,9 @@ export const payments = pgTable(
     /**
      * 'credit_note' rows are non-cash settlements created only by a sales credit note: they reuse the
      * allocation machinery to reduce what the customer owes, and are never counted as collections.
+     * 'waiver' rows are the same idea for a discount or bad debt the shop gives up; they never leave an advance.
      */
-    method: text('method', { enum: ['cash', 'upi', 'bank_transfer', 'card', 'cheque', 'other', 'credit_note'] }).notNull(),
+    method: text('method', { enum: ['cash', 'upi', 'bank_transfer', 'card', 'cheque', 'other', 'credit_note', 'waiver'] }).notNull(),
     paymentDate: date('payment_date', { mode: 'string' }).notNull(),
     externalReference: text('external_reference'),
     notes: text('notes'),
@@ -395,17 +439,26 @@ export const payments = pgTable(
     verificationStatus: text('verification_status', { enum: ['verified', 'pending', 'failed'] }).notNull().default('verified'),
     journalEntryId: uuid('journal_entry_id').references(() => journalEntries.id),
     recordedBy: uuid('recorded_by').notNull().references(() => users.id),
+    /** Set once when the payment is undone. The row stays; a 'payment_reversal' entry carries the money back. */
+    reversedAt: timestamp('reversed_at', { withTimezone: true }),
+    reversedBy: uuid('reversed_by').references(() => users.id),
+    reversalReason: text('reversal_reason'),
     createdAt: createdAt(),
   },
   (t) => [
     uniqueIndex('payments_org_ref_uq').on(t.orgId, t.reference),
     uniqueIndex('payments_external_ref_uq')
       .on(t.orgId, t.method, t.externalReference)
-      .where(sql`${t.externalReference} is not null`),
+      .where(sql`${t.externalReference} is not null and ${t.reversedAt} is null`),
     index('payments_customer_idx').on(t.orgId, t.customerId, t.paymentDate),
     index('payments_org_date_idx').on(t.orgId, t.paymentDate),
     check('payments_amount_positive', sql`${t.amountPaise} > 0`),
     check('payments_unapplied_range', sql`${t.unappliedPaise} >= 0 and ${t.unappliedPaise} <= ${t.amountPaise}`),
+    check('payments_waiver_applied', sql`${t.method} <> 'waiver' or ${t.unappliedPaise} = 0`),
+    check(
+      'payments_reversal_complete',
+      sql`(${t.reversedAt} is null) = (${t.reversalReason} is null) and (${t.reversedAt} is null) = (${t.reversedBy} is null)`,
+    ),
   ],
 );
 
@@ -540,6 +593,8 @@ export const notificationLogs = pgTable(
   (t) => [
     uniqueIndex('notification_logs_dedupe_uq').on(t.orgId, t.dedupeKey),
     index('notification_logs_customer_idx').on(t.orgId, t.customerId, t.createdAt),
+    /** Delivery webhooks find their row by the provider's message id. */
+    index('notification_logs_provider_msg_idx').on(t.provider, t.providerMessageId).where(sql`${t.providerMessageId} is not null`),
   ],
 );
 
@@ -643,7 +698,7 @@ export const purchases = pgTable(
     orgId: orgId(),
     supplierId: uuid('supplier_id').notNull().references(() => suppliers.id),
     reference: text('reference').notNull(),
-    kind: text('kind', { enum: ['bill', 'reversal'] }).notNull(),
+    kind: text('kind', { enum: ['bill', 'reversal', 'payment_reversal'] }).notNull(),
     billNumber: text('bill_number'),
     billDate: date('bill_date', { mode: 'string' }).notNull(),
     dueDate: date('due_date', { mode: 'string' }),
@@ -652,6 +707,8 @@ export const purchases = pgTable(
     notes: text('notes'),
     status: text('status', { enum: ['posted', 'reversed'] }).notNull().default('posted'),
     reversesId: uuid('reverses_id').references((): AnyPgColumn => purchases.id),
+    /** The supplier payment undone by a 'payment_reversal' entry. */
+    reversesPaymentId: uuid('reverses_payment_id').references((): AnyPgColumn => supplierPayments.id),
     journalEntryId: uuid('journal_entry_id').references(() => journalEntries.id),
     createdBy: uuid('created_by').notNull().references(() => users.id),
     createdAt: createdAt(),
@@ -659,14 +716,18 @@ export const purchases = pgTable(
   (t) => [
     uniqueIndex('purchases_org_ref_uq').on(t.orgId, t.reference),
     uniqueIndex('purchases_reverses_uq').on(t.reversesId).where(sql`${t.reversesId} is not null`),
-    // A supplier's bill number is recorded once (prevents duplicate entry of the same paper bill).
+    // A supplier's bill number is recorded once (prevents duplicate entry of the same paper bill). A reversed
+    // bill frees its number, so the shop can enter the bill again correctly.
     uniqueIndex('purchases_supplier_bill_no_uq')
       .on(t.orgId, t.supplierId, t.billNumber)
-      .where(sql`${t.billNumber} is not null and ${t.kind} = 'bill'`),
+      .where(sql`${t.billNumber} is not null and ${t.kind} = 'bill' and ${t.status} = 'posted'`),
+    uniqueIndex('purchases_reverses_payment_uq').on(t.reversesPaymentId).where(sql`${t.reversesPaymentId} is not null`),
     index('purchases_supplier_idx').on(t.orgId, t.supplierId, t.billDate),
     index('purchases_due_idx').on(t.orgId, t.dueDate).where(sql`${t.status} = 'posted'`),
     check('purchases_amount_positive', sql`${t.amountPaise} > 0`),
+    check('purchases_kind', sql`${t.kind} in ('bill', 'reversal', 'payment_reversal')`),
     check('purchases_reversal_link', sql`(${t.kind} = 'reversal') = (${t.reversesId} is not null)`),
+    check('purchases_payment_reversal_link', sql`(${t.kind} = 'payment_reversal') = (${t.reversesPaymentId} is not null)`),
     check('purchases_due_after_bill', sql`${t.dueDate} is null or ${t.dueDate} >= ${t.billDate}`),
   ],
 );
@@ -701,16 +762,23 @@ export const supplierPayments = pgTable(
     notes: text('notes'),
     journalEntryId: uuid('journal_entry_id').references(() => journalEntries.id),
     recordedBy: uuid('recorded_by').notNull().references(() => users.id),
+    reversedAt: timestamp('reversed_at', { withTimezone: true }),
+    reversedBy: uuid('reversed_by').references(() => users.id),
+    reversalReason: text('reversal_reason'),
     createdAt: createdAt(),
   },
   (t) => [
     uniqueIndex('supplier_payments_org_ref_uq').on(t.orgId, t.reference),
     uniqueIndex('supplier_payments_external_ref_uq')
       .on(t.orgId, t.method, t.externalReference)
-      .where(sql`${t.externalReference} is not null`),
+      .where(sql`${t.externalReference} is not null and ${t.reversedAt} is null`),
     index('supplier_payments_supplier_idx').on(t.orgId, t.supplierId, t.paymentDate),
     check('supplier_payments_amount_positive', sql`${t.amountPaise} > 0`),
     check('supplier_payments_unapplied_range', sql`${t.unappliedPaise} >= 0 and ${t.unappliedPaise} <= ${t.amountPaise}`),
+    check(
+      'supplier_payments_reversal_complete',
+      sql`(${t.reversedAt} is null) = (${t.reversalReason} is null) and (${t.reversedAt} is null) = (${t.reversedBy} is null)`,
+    ),
   ],
 );
 
@@ -927,7 +995,7 @@ export const products = pgTable(
     uniqueIndex('products_org_sku_uq').on(t.orgId, t.sku).where(sql`${t.sku} is not null`),
     check('products_price_nonneg', sql`${t.salePricePaise} >= 0`),
     check('products_cost_nonneg', sql`${t.costPricePaise} is null or ${t.costPricePaise} >= 0`),
-    check('products_gst_rate', sql`${t.gstRateBp} in (0, 25, 300, 500, 1200, 1800, 2800)`),
+    check('products_gst_rate', sql`${t.gstRateBp} in (0, 25, 300, 500, 1200, 1800, 2800, 4000)`),
   ],
 );
 
@@ -1433,6 +1501,7 @@ export const paymentIntents = pgTable(
   (t) => [
     uniqueIndex('payment_intents_provider_order_uq').on(t.provider, t.providerOrderId),
     index('payment_intents_customer_idx').on(t.orgId, t.customerId, t.createdAt),
+    check('payment_intents_status_valid', sql`${t.status} in ('created', 'paid', 'failed', 'expired')`),
     check('payment_intents_amount_positive', sql`${t.amountPaise} > 0`),
     check('payment_intents_paid_has_payment', sql`(${t.status} = 'paid') = (${t.paymentId} is not null)`),
   ],

@@ -68,7 +68,7 @@ function ReadOnlyBusiness() {
       <CardHeader title={t('Business')} description={t('Only the owner or an administrator can change these settings.')} />
       <dl className="grid gap-3 px-5 pb-5 text-sm sm:grid-cols-2">
         <div><dt className="text-muted">{t('Name')}</dt><dd className="font-medium">{membership.orgName}</dd></div>
-        <div><dt className="text-muted">{t('Your role')}</dt><dd className="font-medium">{ROLE_LABELS[membership.role]}</dd></div>
+        <div><dt className="text-muted">{t('Your role')}</dt><dd className="font-medium">{tx(ROLE_LABELS[membership.role])}</dd></div>
         {settings ? <div><dt className="text-muted">{t('Timezone')}</dt><dd className="font-medium">{settings.timezone}</dd></div> : null}
       </dl>
     </Card>
@@ -129,8 +129,8 @@ function BusinessSettings() {
     setError(null);
     const w = Number(warnPct);
     const n = Number(nearPct);
-    if (!Number.isInteger(w) || w < 1 || w > 98) return setError('“Approaching” must be a whole number between 1 and 98');
-    if (!Number.isInteger(n) || n < 2 || n > 99 || n <= w) return setError('“Near limit” must be higher than “approaching” and at most 99');
+    if (!Number.isInteger(w) || w < 1 || w > 98) return setError(t('“Approaching” must be a whole number between 1 and 98'));
+    if (!Number.isInteger(n) || n < 2 || n > 99 || n <= w) return setError(t('“Near limit” must be higher than “approaching” and at most 99'));
     if (!parsedOffsets) return setError(t('Reminder days must look like -3, 0, 3, 7 (between -30 and 90)'));
     if (parsedOffsets.length > 10) return setError(t('At most 10 reminder days'));
     const gap = Number(minGap);
@@ -212,7 +212,7 @@ function BusinessSettings() {
             </Field>
             <Field id="rem-channel-default" label={t('Default channel')}>
               <Select id="rem-channel-default" value={channel} onChange={(e) => setChannel(e.target.value as OrgSettings['reminderChannel'])}>
-                {REMINDER_CHANNELS.map((c) => <option key={c} value={c}>{REMINDER_CHANNEL_LABELS[c]}</option>)}
+                {REMINDER_CHANNELS.map((c) => <option key={c} value={c}>{tx(REMINDER_CHANNEL_LABELS[c])}</option>)}
               </Select>
             </Field>
           </div>
@@ -220,7 +220,7 @@ function BusinessSettings() {
             <Field id="quiet-start" label={t('Quiet hours from')}>
               <Input id="quiet-start" type="time" value={quietStart} onChange={(e) => setQuietStart(e.target.value)} />
             </Field>
-            <Field id="quiet-end" label="until">
+            <Field id="quiet-end" label={t('until')}>
               <Input id="quiet-end" type="time" value={quietEnd} onChange={(e) => setQuietEnd(e.target.value)} />
             </Field>
           </div>
@@ -289,16 +289,16 @@ function Team() {
                   {m.status === 'disabled' ? <Badge tone="neutral">{t('Disabled')}</Badge> : null}
                   {editable ? (
                     <>
-                      <label className="sr-only" htmlFor={`role-${m.userId}`}>Role for {m.name}</label>
+                      <label className="sr-only" htmlFor={`role-${m.userId}`}>{t('Role for {name}', { name: m.name })}</label>
                       <Select id={`role-${m.userId}`} className="h-9 w-48" value={m.role} onChange={(e) => update.mutate({ userId: m.userId, body: { role: e.target.value } })}>
-                        {STAFF_ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+                        {STAFF_ROLES.map((r) => <option key={r} value={r}>{tx(ROLE_LABELS[r])}</option>)}
                       </Select>
                       <Button size="sm" variant="secondary" onClick={() => update.mutate({ userId: m.userId, body: { status: m.status === 'active' ? 'disabled' : 'active' } })}>
                         {m.status === 'active' ? t('Disable') : t('Enable')}
                       </Button>
                     </>
                   ) : (
-                    <Badge tone="info">{ROLE_LABELS[m.role]}</Badge>
+                    <Badge tone="info">{tx(ROLE_LABELS[m.role])}</Badge>
                   )}
                 </div>
               </li>
@@ -324,7 +324,7 @@ function AddMember({ onDone }: { onDone: () => void }) {
     mutationFn: () => api<MemberDto[]>(`/orgs/${orgId}/members`, { method: 'POST', body: v }),
     onSuccess: (m) => {
       qc.setQueryData(['members', orgId], m);
-      toast.success(`${v.name} added`);
+      toast.success(t('{name} added', { name: v.name }));
       onDone();
     },
     onError: (e) => setError(errorMessage(e)),
@@ -342,7 +342,7 @@ function AddMember({ onDone }: { onDone: () => void }) {
       <Field id="m-email" label={t('Email')}><Input id="m-email" type="email" value={v.email} onChange={(e) => setV({ ...v, email: e.target.value })} /></Field>
       <Field id="m-role" label={t('Role')}>
         <Select id="m-role" value={v.role} onChange={(e) => setV({ ...v, role: e.target.value as Role })}>
-          {STAFF_ROLES.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
+          {STAFF_ROLES.map((r) => <option key={r} value={r}>{tx(ROLE_LABELS[r])}</option>)}
         </Select>
       </Field>
       <Field id="m-pass" label={t('Temporary password')} hint={t('At least 10 characters.')}>

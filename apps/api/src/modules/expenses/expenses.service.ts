@@ -29,6 +29,7 @@ import { AuditService } from '../../common/audit';
 import { DbService } from '../../common/db';
 import { AppError, invalidState, notFound } from '../../common/errors';
 import { JournalService, ReferenceService } from '../../common/journal';
+import { IdempotencyService } from '../../common/idempotency';
 import type { OrgContext } from '../../common/request-context';
 
 type ExpenseRow = typeof expenses.$inferSelect;
@@ -97,6 +98,7 @@ export class ExpensesService {
     private readonly journal: JournalService,
     private readonly refs: ReferenceService,
     private readonly audit: AuditService,
+    private readonly idempotency: IdempotencyService,
   ) {}
 
   private today(ctx: OrgContext) {
@@ -161,19 +163,26 @@ export class ExpensesService {
     return { ...e, journalEntryId: journalId };
   }
 
-  create(ctx: OrgContext, input: z.output<typeof createExpenseSchema>): Promise<ExpenseDto> {
-    return this.db.tx(ctx, async (tx) => {
+  private businessDate(ctx: OrgContext, given: string | undefined): string {
+    const today = this.today(ctx);
+    if (given && given > today) throw new AppError('VALIDATION_FAILED', 422, 'The date cannot be in the future');
+    return given ?? today;
+  }
+
+  async create(ctx: OrgContext, input: z.output<typeof createExpenseSchema>, key: string): Promise<ExpenseDto & { replayed: boolean }> {
+    const { body, replayed } = await this.db.tx(ctx, (tx) => this.idempotency.run(tx, ctx.orgId, 'expenses.create', key, input, async () => {
       const e = await this.post(tx, ctx, {
         amountPaise: input.amountPaise,
         category: input.category,
         method: input.method,
-        expenseDate: input.expenseDate ?? this.today(ctx),
+        expenseDate: this.businessDate(ctx, input.expenseDate),
         payee: input.payee ?? null,
         description: input.description,
         notes: input.notes ?? null,
       });
       return this.load(tx, ctx.orgId, e.id);
-    });
+    }));
+    return { ...body, replayed };
   }
 
   reverse(ctx: OrgContext, id: string, reason: string): Promise<{ original: ExpenseDto; reversal: ExpenseDto }> {
@@ -183,8 +192,8 @@ export class ExpensesService {
       if (e.kind === 'reversal') throw invalidState('A reversal cannot itself be reversed');
       if (e.status === 'reversed') throw invalidState('This expense has already been reversed');
       await tx.update(expenses).set({ status: 'reversed' }).where(eq(expenses.id, e.id));
-      const today = this.today(ctx);
-      const date = today < e.expenseDate ? e.expenseDate : today;
+      // Taken back on its own date, so the month it was wrongly in stays true.
+      const date = e.expenseDate;
       const reference = await this.refs.next(tx, ctx.orgId, 'ERV', date);
       const [rev] = await tx
         .insert(expenses)
@@ -403,7 +412,7 @@ export class ExpensesService {
         amountPaise: input.amountPaise ?? r.amountPaise,
         category: r.category,
         method: input.method ?? r.method,
-        expenseDate: input.expenseDate ?? this.today(ctx),
+        expenseDate: this.businessDate(ctx, input.expenseDate),
         payee: r.payee,
         description: `${r.description} (${r.frequency === 'monthly' ? formatLocalDate(input.occurrenceDate).slice(3) : formatLocalDate(input.occurrenceDate)})`,
         notes: input.notes ?? null,

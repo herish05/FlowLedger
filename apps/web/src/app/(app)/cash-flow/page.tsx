@@ -8,6 +8,7 @@ import { AlertTriangle, ArrowDownLeft, ArrowUpRight, Banknote, CircleCheck, Land
 import { toast } from 'sonner';
 import type { CashActualResponse, CashForecastResponse, OpeningCashDto } from '@flowledger/contracts';
 import { api, errorMessage } from '@/lib/api';
+import { serverText } from '@/lib/server-text';
 import { useOrg } from '@/lib/session';
 import { addDays, cn, date, dateTime, inr, paiseToInput, rupeesToPaise } from '@/lib/utils';
 import { useListParams } from '@/lib/use-list-params';
@@ -125,9 +126,9 @@ function CashFlowView() {
             value={p.horizon as '7' | '30' | '90'}
             onChange={(v) => setP({ horizon: v })}
             options={[
-              { value: '7', label: '7 days' },
-              { value: '30', label: '30 days' },
-              { value: '90', label: '90 days' },
+              { value: '7', label: t('7 days') },
+              { value: '30', label: t('30 days') },
+              { value: '90', label: t('90 days') },
             ]}
           />
         </div>
@@ -143,7 +144,7 @@ function CashFlowView() {
               <h2 id="opening-h" className="text-[15px] font-semibold">{t('Opening balance')}</h2>
               {ob ? (
                 <p className="num mt-1 text-sm text-muted">
-                  As of {date(ob.asOfDate)}: cash {inr(ob.cashPaise)}, bank {inr(ob.bankPaise)} · set {dateTime(ob.setAt)}
+                  {t('As of {date}: cash {cash}, bank {bank} · set {when}', { date: date(ob.asOfDate), cash: inr(ob.cashPaise), bank: inr(ob.bankPaise), when: dateTime(ob.setAt) })}
                 </p>
               ) : (
                 <p className="mt-1 text-sm text-muted">{t('Not set yet.')}</p>
@@ -172,10 +173,10 @@ function ActualView({ a }: { a: CashActualResponse }) {
   return (
     <Card className="overflow-hidden">
       <div className="grid grid-cols-2 gap-px bg-line md:grid-cols-4">
-        <Cell label={`Opening · ${date(a.from)}`} value={inr(a.openingPaise)} />
+        <Cell label={`${t('Opening')} · ${date(a.from)}`} value={inr(a.openingPaise)} />
         <Cell label={t('Money in')} value={inr(a.totalInflowPaise)} tone="positive" icon={<ArrowDownLeft className="size-4" aria-hidden />} />
         <Cell label={t('Money out')} value={inr(a.totalOutflowPaise)} tone="danger" icon={<ArrowUpRight className="size-4" aria-hidden />} />
-        <Cell label={`Closing · ${date(a.to)}`} value={inr(a.closingPaise)} strong />
+        <Cell label={`${t('Closing')} · ${date(a.to)}`} value={inr(a.closingPaise)} strong />
       </div>
       <div className="grid gap-4 border-t border-line p-5 md:grid-cols-[1fr_1.4fr]">
         <div>
@@ -206,7 +207,7 @@ function ActualView({ a }: { a: CashActualResponse }) {
               <tbody className="divide-y divide-line">
                 {a.bySource.map((s) => (
                   <tr key={s.source}>
-                    <td className="py-1.5">{s.label}</td>
+                    <td className="py-1.5">{serverText(s.label)}</td>
                     <td className="num py-1.5 text-right text-positive">{s.inflowPaise ? inr(s.inflowPaise) : '—'}</td>
                     <td className="num py-1.5 text-right text-danger">{s.outflowPaise ? inr(s.outflowPaise) : '—'}</td>
                   </tr>
@@ -238,7 +239,7 @@ function ActualView({ a }: { a: CashActualResponse }) {
                 <span className="num hidden text-right text-positive sm:block">{d.inflowPaise ? `+${inr(d.inflowPaise)}` : ''}</span>
                 <span className="num hidden text-right text-danger sm:block">{d.outflowPaise ? `−${inr(d.outflowPaise)}` : ''}</span>
                 <span className="num text-right font-medium">
-                  <span className="sr-only">In {inr(d.inflowPaise)}, out {inr(d.outflowPaise)}, closing </span>
+                  <span className="sr-only">{t('In {in}, out {out}, closing', { in: inr(d.inflowPaise), out: inr(d.outflowPaise) })} </span>
                   {inr(d.closingPaise)}
                 </span>
               </li>
@@ -271,8 +272,8 @@ function ForecastView({ f }: { f: CashForecastResponse }) {
         >
           {negative ? <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden /> : null}
           <p>
-            Projected lowest point: <strong className="num">{inr(f.lowestBalance.balancePaise)}</strong> on {date(f.lowestBalance.date)}.
-            {negative ? ' Cash is projected to run short — plan collections or delay a payment before then.' : ''}
+            {t('Projected lowest point: {amount} on {date}.', { amount: inr(f.lowestBalance.balancePaise), date: date(f.lowestBalance.date) })}
+            {negative ? ` ${t('Cash is projected to run short — plan collections or delay a payment before then.')}` : ''}
           </p>
         </div>
 
@@ -309,7 +310,7 @@ function ForecastView({ f }: { f: CashForecastResponse }) {
               <dl className="mt-3 space-y-1 text-sm">
                 {f.bySource.map((s) => (
                   <div key={s.source} className="flex justify-between gap-3">
-                    <dt className="text-muted">{s.label}</dt>
+                    <dt className="text-muted">{serverText(s.label)}</dt>
                     <dd className="num">{s.inPaise ? <span className="text-positive">+{inr(s.inPaise)}</span> : <span className="text-danger">−{inr(s.outPaise)}</span>}</dd>
                   </div>
                 ))}
@@ -335,17 +336,17 @@ function ForecastView({ f }: { f: CashForecastResponse }) {
                 ))}
               </ul>
             ) : (
-              <p className="rounded-xl border border-line bg-surface px-3 py-3 text-sm text-muted">Balance is projected to stay at {inr(f.startingBalancePaise)}.</p>
+              <p className="rounded-xl border border-line bg-surface px-3 py-3 text-sm text-muted">{t('Balance is projected to stay at {amount}.', { amount: inr(f.startingBalancePaise) })}</p>
             )}
             {f.excluded.overdueReceivablesPaise || f.excluded.overduePayablesPaise ? (
               <div className="mt-3 rounded-xl border border-line bg-surface px-3 py-2 text-sm">
                 <p className="font-medium">{t('Not in the projection (already overdue, timing unknown)')}</p>
                 <ul className="num mt-1 space-y-0.5 text-muted">
                   {f.excluded.overdueReceivablesPaise ? (
-                    <li>Customers owe <Link href="/customers?filter=overdue" className="text-navy-700 hover:underline">{inr(f.excluded.overdueReceivablesPaise)}</Link> overdue</li>
+                    <li>{t('Overdue from customers:')} <Link href="/customers?filter=overdue" className="text-navy-700 hover:underline">{inr(f.excluded.overdueReceivablesPaise)}</Link></li>
                   ) : null}
                   {f.excluded.overduePayablesPaise ? (
-                    <li>You owe suppliers <Link href="/payables?status=overdue" className="text-navy-700 hover:underline">{inr(f.excluded.overduePayablesPaise)}</Link> overdue</li>
+                    <li>{t('Overdue to suppliers:')} <Link href="/payables?status=overdue" className="text-navy-700 hover:underline">{inr(f.excluded.overduePayablesPaise)}</Link></li>
                   ) : null}
                 </ul>
               </div>
@@ -356,7 +357,7 @@ function ForecastView({ f }: { f: CashForecastResponse }) {
         <div>
           <h3 className="mb-1.5 text-sm font-semibold">{t('Assumptions')}</h3>
           <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
-            {f.assumptions.map((a) => <li key={a}>{a}</li>)}
+            {f.assumptions.map((a) => <li key={a}>{serverText(a)}</li>)}
           </ul>
         </div>
       </div>
@@ -444,6 +445,6 @@ function OpeningForm({ current, onDone }: { current: OpeningCashDto | null; onDo
 
 export default function CashFlowPage() {
   const { can } = useOrg();
-  if (!can('cashflow.read')) return <NoAccess what="cash flow" />;
+  if (!can('cashflow.read')) return <NoAccess />;
   return <Suspense><CashFlowView /></Suspense>;
 }

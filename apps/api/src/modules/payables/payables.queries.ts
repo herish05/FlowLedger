@@ -1,5 +1,5 @@
 import { alias } from 'drizzle-orm/pg-core';
-import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import type { BillDto, SupplierPaymentDto } from '@flowledger/contracts';
 import {
   purchaseItems,
@@ -132,7 +132,8 @@ export async function loadBillDtos(
     .from(purchases)
     .innerJoin(suppliers, eq(suppliers.id, purchases.supplierId))
     .leftJoin(reversals, eq(reversals.reversesId, purchases.id))
-    .where(and(eq(purchases.orgId, orgId), where))
+    // Undone payments show in the supplier's statement, not among the bills.
+    .where(and(eq(purchases.orgId, orgId), ne(purchases.kind, 'payment_reversal'), where))
     .orderBy(desc(purchases.billDate), desc(purchases.createdAt))
     .limit(opts.limit ?? 1000)
     .offset(opts.offset ?? 0);
@@ -149,7 +150,7 @@ export async function loadBillDtos(
     return {
       id: p.id,
       reference: p.reference,
-      kind: p.kind,
+      kind: p.kind as BillDto['kind'],
       supplierId: p.supplierId,
       supplierName,
       billNumber: p.billNumber,
@@ -189,11 +190,18 @@ export async function loadSupplierPaymentDtos(
   const ids = rows.map((r) => r.p.id);
   const allocs = ids.length
     ? await tx
-        .select({ a: supplierPaymentAllocations, ref: purchases.reference })
+        .select({ a: supplierPaymentAllocations, ref: purchases.reference, kind: purchases.kind })
         .from(supplierPaymentAllocations)
         .innerJoin(purchases, eq(purchases.id, supplierPaymentAllocations.purchaseId))
         .where(and(eq(supplierPaymentAllocations.orgId, orgId), inArray(supplierPaymentAllocations.paymentId, ids)))
         .orderBy(supplierPaymentAllocations.createdAt)
+    : [];
+  const undoneIds = rows.filter((r) => r.p.reversedAt).map((r) => r.p.id);
+  const undone = undoneIds.length
+    ? await tx
+        .select({ paymentId: purchases.reversesPaymentId, reference: purchases.reference })
+        .from(purchases)
+        .where(and(eq(purchases.orgId, orgId), inArray(purchases.reversesPaymentId, undoneIds)))
     : [];
   return rows.map(({ p, supplierName }) => ({
     id: p.id,
@@ -207,7 +215,7 @@ export async function loadSupplierPaymentDtos(
     externalReference: p.externalReference,
     notes: p.notes,
     allocations: allocs
-      .filter((x) => x.a.paymentId === p.id)
+      .filter((x) => x.a.paymentId === p.id && x.kind !== 'payment_reversal')
       .map(({ a, ref }) => ({
         id: a.id,
         purchaseId: a.purchaseId,
@@ -218,5 +226,8 @@ export async function loadSupplierPaymentDtos(
       })),
     recordedBy: p.recordedBy,
     createdAt: p.createdAt.toISOString(),
+    reversal: p.reversedAt
+      ? { reference: undone.find((u) => u.paymentId === p.id)?.reference ?? '', reason: p.reversalReason ?? '', at: p.reversedAt.toISOString() }
+      : null,
   }));
 }

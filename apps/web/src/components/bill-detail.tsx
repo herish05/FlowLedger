@@ -3,12 +3,13 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2, Clock, RotateCcw } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock, RotateCcw, Undo2 } from 'lucide-react';
 import { toast } from 'sonner';
 import type { BillDto, Paginated, SupplierPaymentDto } from '@flowledger/contracts';
 import { api, errorMessage } from '@/lib/api';
+import { supplierUndoTargetOf, UndoDialog } from '@/components/corrections';
 import { useOrg } from '@/lib/session';
-import { date, dateTime, inr, METHOD_LABELS } from '@/lib/utils';
+import { cn, date, dateTime, inr, METHOD_LABELS } from '@/lib/utils';
 import { ReverseForm, useInvalidateMoneyOut } from './money-out-forms';
 import { useQuickActions } from './quick-actions';
 import { Badge } from './status';
@@ -16,7 +17,7 @@ import { Button } from './ui/button';
 import { Dialog, DialogContent } from './ui/dialog';
 import { ErrorPanel, Skeleton } from './ui/misc';
 import { Attachments } from './attachments';
-import { t } from '@/lib/i18n/translate';
+import { t, tx } from '@/lib/i18n/translate';
 
 export function BillStatusBadge({ bill, today }: { bill: Pick<BillDto, 'status' | 'kind' | 'openPaise' | 'dueDate'>; today: string }) {
   if (bill.kind === 'reversal') return <Badge tone="neutral" icon={<RotateCcw aria-hidden />}>{t('Reversal')}</Badge>;
@@ -62,7 +63,7 @@ export function BillDetailDialog({ billId, onClose }: { billId: string | null; o
       <Dialog open={!!billId && !reversing} onOpenChange={(o) => !o && onClose()}>
         <DialogContent
           wide
-          title={b ? `Bill ${b.reference}` : t('Bill')}
+          title={b ? t('Bill {n}', { n: b.reference }) : t('Bill')}
           description={b ? `${b.supplierName}${b.billNumber ? ` · ${t('supplier bill {n}', { n: b.billNumber })}` : ''} · ${date(b.billDate)}` : undefined}
         >
           {q.error ? <ErrorPanel message={errorMessage(q.error)} /> : null}
@@ -122,8 +123,8 @@ export function BillDetailDialog({ billId, onClose }: { billId: string | null; o
                       {applied.map((a) => (
                         <li key={a.id} className="flex items-center justify-between gap-3 px-3 py-2">
                           <span>
-                            {a.payment.reference} · {METHOD_LABELS[a.payment.method]} · {date(a.payment.paymentDate)}
-                            {a.voidedAt ? <span className="block text-xs text-muted">Released: {a.voidReason}</span> : null}
+                            {a.payment.reference} · {tx(METHOD_LABELS[a.payment.method])} · {date(a.payment.paymentDate)}
+                            {a.voidedAt ? <span className="block text-xs text-muted">{t('Released: {reason}', { reason: a.voidReason ?? '' })}</span> : null}
                           </span>
                           <span className={`num ${a.voidedAt ? 'text-muted line-through' : 'font-medium'}`}>{inr(a.amountPaise)}</span>
                         </li>
@@ -164,10 +165,10 @@ export function BillDetailDialog({ billId, onClose }: { billId: string | null; o
             <>
               {b && b.paidPaise > 0 ? (
                 <p className="mb-3 rounded-lg bg-pending-soft px-3 py-2 text-sm text-pending">
-                  {inr(b.paidPaise)} already paid against this bill will be released and applied to the supplier’s other open bills, or kept as an advance.
+                  {t('{amount} already paid against this bill will be released and applied to the supplier’s other open bills, or kept as an advance.', { amount: inr(b.paidPaise) })}
                 </p>
               ) : null}
-              <ReverseForm what="bill" loading={reverse.isPending} onSubmit={(reason) => reverse.mutate(reason)} />
+              <ReverseForm loading={reverse.isPending} onSubmit={(reason) => reverse.mutate(reason)} />
             </>
           ) : null}
         </DialogContent>
@@ -178,22 +179,32 @@ export function BillDetailDialog({ billId, onClose }: { billId: string | null; o
 
 /** One supplier payment with the bills it was applied to. */
 export function SupplierPaymentRow({ p, showSupplier }: { p: SupplierPaymentDto; showSupplier?: boolean }) {
+  const { can } = useOrg();
+  const [undo, setUndo] = React.useState(false);
   return (
     <li className="px-5 py-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="truncate font-medium">{showSupplier ? p.supplierName : `${METHOD_LABELS[p.method]} · ${p.reference}`}</p>
+          <p className="truncate font-medium">{showSupplier ? p.supplierName : `${tx(METHOD_LABELS[p.method])} · ${p.reference}`}</p>
           <p className="text-xs text-muted">
-            {showSupplier ? `${METHOD_LABELS[p.method]} · ${p.reference} · ` : ''}
+            {showSupplier ? `${tx(METHOD_LABELS[p.method])} · ${p.reference} · ` : ''}
             {date(p.paymentDate)}
-            {p.externalReference ? ` · ref ${p.externalReference}` : ''}
+            {p.externalReference ? ` · ${p.externalReference}` : ''}
           </p>
         </div>
-        <p className="num font-semibold">{inr(p.amountPaise)}</p>
+        <div className="flex items-center gap-1">
+          <p className={cn('num font-semibold', p.reversal && 'text-muted line-through')}>{inr(p.amountPaise)}</p>
+          {!p.reversal && can('payables.correct') ? (
+            <Button variant="ghost" size="sm" aria-label={t('Undo {ref}', { ref: p.reference })} onClick={() => setUndo(true)}>
+              <Undo2 />
+            </Button>
+          ) : null}
+        </div>
       </div>
+      {p.reversal ? <p className="mt-1 text-xs text-muted">{t('Undone')}: {p.reversal.reason}</p> : null}
       {p.allocations.length ? (
         <p className="mt-1 text-xs text-muted">
-          Applied to:{' '}
+          {t('Applied to')}:{' '}
           {p.allocations.map((a, i) => (
             <span key={a.id} className={a.voidedAt ? 'line-through' : ''}>
               {i ? ', ' : ''}
@@ -203,6 +214,7 @@ export function SupplierPaymentRow({ p, showSupplier }: { p: SupplierPaymentDto;
         </p>
       ) : null}
       {p.unappliedPaise ? <p className="num mt-1 text-xs text-info">{t('{amount} held as advance', { amount: inr(p.unappliedPaise) })}</p> : null}
+      <UndoDialog target={undo ? supplierUndoTargetOf(p) : null} onClose={() => setUndo(false)} />
     </li>
   );
 }

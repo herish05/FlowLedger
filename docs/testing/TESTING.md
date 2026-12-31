@@ -181,11 +181,23 @@ Docker images were built and smoke-tested locally:
 - **Customer portal:** OTP sign-in, then confirming an entry.
 - **Access:** signed-out users are redirected, and the admin panel is invisible to shop owners.
 
-12 tests pass locally (6 per viewport). CI has an `e2e` job, which has not run on GitHub yet.
+- **Corrections:** settle with a discount, undo it and the payment, and return an advance.
+- **Lost reply:** the server saves an udhaar but the phone never hears back; trying again does not save it twice.
+
+18 tests pass locally (9 per viewport), plus the sign-up step. CI has an `e2e` job, which has not run on GitHub yet.
 
 ## Not covered yet
 
 - Browser end-to-end coverage of sales, reports, TrustScore sharing and the admin panel (the e2e suite covers the core flows only).
-- Real messaging and speech providers (only mocks exist; no fabricated integrations).
+- Email is tested against a small local SMTP server, not a real mail account. SMS, WhatsApp and speech have no real provider.
 - Load testing (k6) against the 500 ms p95 target.
-- Restore drill against a production-like volume; scheduled backups.
+- Restore drill against a production-like volume.
+
+## Checking translations
+
+From `apps/web`:
+
+- `node scripts/i18n-check.mjs`: phrases missing in Hindi or Punjabi (must be 0).
+- `node scripts/i18n-hardcoded.mjs`: English written straight into a screen. What it still lists is intended: tax words (GST, HSN), units, sample values and language names.
+
+Texts the API sends in English are translated through `src/lib/server-text.ts`. The assistant's answers and the audit log are still English.

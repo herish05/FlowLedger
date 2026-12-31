@@ -59,9 +59,9 @@ export class DashboardService {
       missed: number;
     }>(sql`
       select
-        coalesce((select sum(amount_paise) from credit_transactions where org_id = ${orgId} and kind = 'udhaar' and transaction_date = ${today}), 0) as udhaar_today,
-        coalesce((select sum(amount_paise) from payments where org_id = ${orgId} and verification_status = 'verified' and method <> 'credit_note' and payment_date = ${today}), 0) as collected_today,
-        coalesce((select sum(amount_paise) from payments where org_id = ${orgId} and verification_status = 'verified' and method <> 'credit_note' and payment_date >= ${monthStart} and payment_date <= ${today}), 0) as collected_month,
+        coalesce((select sum(amount_paise) from credit_transactions where org_id = ${orgId} and kind = 'udhaar' and status = 'posted' and transaction_date = ${today}), 0) as udhaar_today,
+        coalesce((select sum(amount_paise) from customer_collections where org_id = ${orgId} and collected_on = ${today}), 0) as collected_today,
+        coalesce((select sum(amount_paise) from customer_collections where org_id = ${orgId} and collected_on between ${monthStart} and ${today}), 0) as collected_month,
         (select count(*) from credit_transactions where org_id = ${orgId} and kind = 'udhaar' and status = 'posted' and ack_status = 'pending')::int as pending_acks,
         (select count(*) from customer_disputes where org_id = ${orgId} and status in ('open', 'under_review'))::int as open_disputes,
         (select count(*) from payment_promises where org_id = ${orgId}
@@ -92,7 +92,7 @@ export class DashboardService {
 
     const recent = await tx.execute<{
       id: string;
-      type: 'udhaar' | 'payment' | 'reversal';
+      type: DashboardResponse['recentActivity'][number]['type'];
       reference: string;
       customer_id: string;
       customer_name: string;
@@ -100,13 +100,13 @@ export class DashboardService {
       date: string;
       created_at: Date;
     }>(sql`
-      (select ct.id, case when ct.kind = 'reversal' then 'reversal' else 'udhaar' end as type, ct.reference,
+      (select ct.id, ct.kind as type, ct.reference,
               ct.customer_id, c.name as customer_name, ct.amount_paise as amount, ct.transaction_date as date, ct.created_at
          from credit_transactions ct join customers c on c.id = ct.customer_id
         where ct.org_id = ${orgId} and ct.kind <> 'opening_balance'
         order by ct.created_at desc limit 10)
       union all
-      (select p.id, 'payment', p.reference, p.customer_id, c.name, p.amount_paise, p.payment_date, p.created_at
+      (select p.id, case when p.method = 'waiver' then 'discount' else 'payment' end, p.reference, p.customer_id, c.name, p.amount_paise, p.payment_date, p.created_at
          from payments p join customers c on c.id = p.customer_id
         where p.org_id = ${orgId} and p.method <> 'credit_note'
         order by p.created_at desc limit 10)

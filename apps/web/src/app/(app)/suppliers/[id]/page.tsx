@@ -23,7 +23,7 @@ import { t } from '@/lib/i18n/translate';
 
 export default function SupplierPage() {
   const { can } = useOrg();
-  if (!can('suppliers.read')) return <NoAccess what="suppliers" />;
+  if (!can('suppliers.read')) return <NoAccess />;
   return <SupplierProfile />;
 }
 
@@ -73,7 +73,7 @@ function SupplierProfile() {
                 <span>{t('No phone number')}</span>
               )}
               {s.gstin ? <span>GSTIN {s.gstin}</span> : null}
-              {s.paymentTermsDays != null ? <span>{s.paymentTermsDays}-day terms</span> : null}
+              {s.paymentTermsDays != null ? <span>{t('Pays in {n} days', { n: s.paymentTermsDays })}</span> : null}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -161,7 +161,7 @@ function SupplierProfile() {
       <ConfirmDialog
         open={archive}
         onOpenChange={setArchive}
-        title={`Archive ${s.name}?`}
+        title={t('Archive {name}?', { name: s.name })}
         description={t('They will be hidden from your supplier list. Their bills and payments stay in your records.')}
         confirmLabel={t('Archive')}
         loading={archiveM.isPending}
@@ -183,8 +183,8 @@ function Statement({ supplierId, onOpenBill }: { supplierId: string; onOpenBill:
   if (!rows.length) return <Card><EmptyState title={t('No bills or payments yet')} description={t('Bills you record and payments you make will appear here.')} /></Card>;
   const label = (r: SupplierStatementRow) => (
     <span className="flex flex-wrap items-center gap-2">
-      {r.kind === 'payment' ? (
-        <span className="font-medium">{r.description}</span>
+      {r.kind === 'payment' || r.kind === 'payment_reversal' ? (
+        <span className={cn('font-medium', r.reversed && 'text-muted line-through')}>{r.description}</span>
       ) : (
         <button onClick={() => onOpenBill(r.id)} className={cn('text-left font-medium hover:underline', r.reversed && 'text-muted line-through')}>
           {r.description}
@@ -239,7 +239,7 @@ function Statement({ supplierId, onOpenBill }: { supplierId: string; onOpenBill:
                 <p className={cn('num font-semibold', r.paidPaise ? 'text-positive' : '')}>
                   {r.billedPaise ? `+${inr(r.billedPaise)}` : `−${inr(r.paidPaise)}`}
                 </p>
-                <p className="num text-xs text-muted">Owe {inr(r.balancePaise)}</p>
+                <p className="num text-xs text-muted">{t('You owe')} {inr(r.balancePaise)}</p>
               </div>
             </div>
           </li>
@@ -266,10 +266,10 @@ function Bills({ supplierId, onOpen }: { supplierId: string; onOpen: (id: string
             <button onClick={() => onOpen(b.id)} className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left hover:bg-navy-50/40">
               <span className="min-w-0">
                 <span className={cn('block truncate font-medium', b.status === 'reversed' && 'text-muted line-through')}>
-                  {b.billNumber ? `Bill ${b.billNumber}` : b.description}
+                  {b.billNumber ? t('Bill {n}', { n: b.billNumber }) : b.description}
                 </span>
                 <span className="block text-xs text-muted">
-                  {b.reference} · {date(b.billDate)}{b.dueDate ? ` · due ${date(b.dueDate)}` : ''}
+                  {b.reference} · {date(b.billDate)}{b.dueDate ? ` · ${t('due {date}', { date: date(b.dueDate) })}` : ''}
                 </span>
               </span>
               <span className="flex flex-col items-end gap-1">

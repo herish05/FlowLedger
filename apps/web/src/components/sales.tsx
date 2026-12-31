@@ -9,7 +9,8 @@ import type { CreditNoteDto, InvoiceSettingsDto, SaleDto, SalePaymentStatus } fr
 import { api, ApiError, errorMessage } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { useOrg } from '@/lib/session';
-import { cn, date, gstRateLabel, inr, milliToQty, newIdempotencyKey, qtyToMilli, SALE_MODE_LABELS, SETTLEMENT_LABELS } from '@/lib/utils';
+import { useSubmitKey } from '@/lib/submit-key';
+import { cn, date, gstRateLabel, inr, milliToQty, qtyToMilli, SALE_MODE_LABELS, SETTLEMENT_LABELS } from '@/lib/utils';
 import { Badge } from './status';
 import { Button } from './ui/button';
 import { Field, Input, Select } from './ui/input';
@@ -151,14 +152,14 @@ export function SaleDetail({ saleId }: { saleId: string }) {
                   <span className="font-medium">{i.name}</span>
                   {i.hsnCode ? <span className="block text-xs text-muted">HSN {i.hsnCode}</span> : null}
                   {i.returnedQuantityMilli ? (
-                    <span className="block text-xs text-pending">Returned {milliToQty(i.returnedQuantityMilli)}{i.unit ? ` ${i.unit}` : ''}</span>
+                    <span className="block text-xs text-pending">{t('Returned')} {milliToQty(i.returnedQuantityMilli)}{i.unit ? ` ${i.unit}` : ''}</span>
                   ) : null}
                 </td>
                 <td className="num px-3 py-2 text-right">{milliToQty(i.quantityMilli)}{i.unit ? ` ${i.unit}` : ''}</td>
                 <td className="num px-3 py-2 text-right">
                   {inr(i.unitPricePaise, { compactWhole: false })}
                   {i.gstRateBp && i.priceIncludesTax ? <span className="block text-[11px] text-subtle">{t('incl. GST')}</span> : null}
-                  {i.discountPaise ? <span className="block text-[11px] text-subtle">−{inr(i.discountPaise)} disc.</span> : null}
+                  {i.discountPaise ? <span className="block text-[11px] text-subtle">{t('Discount')} −{inr(i.discountPaise)}</span> : null}
                 </td>
                 <td className="num px-3 py-2 text-right">{gstRateLabel(i.gstRateBp)}</td>
                 <td className="num px-3 py-2 text-right font-medium">{inr(i.totalPaise, { compactWhole: false })}</td>
@@ -175,12 +176,12 @@ export function SaleDetail({ saleId }: { saleId: string }) {
               <p className="text-muted">{t('Still owed on this invoice')}</p>
               <p className={cn('num text-2xl font-semibold', s.outstandingPaise > 0 && s.paymentStatus === 'overdue' && 'text-danger')}>{inr(s.outstandingPaise)}</p>
               <p className="mt-1 text-muted">
-                {s.dueDate ? `Due ${date(s.dueDate)}` : t('No due date')}
+                {s.dueDate ? t('Due {date}', { date: date(s.dueDate) }) : t('No due date')}
                 {s.creditTransactionId ? (
                   <>
                     {' · '}
                     <Link href={`/udhaar/${s.creditTransactionId}`} className="font-medium text-navy-700 hover:underline">
-                      Udhaar {s.creditReference}
+                      {t('Udhaar')} {s.creditReference}
                     </Link>
                   </>
                 ) : null}
@@ -222,7 +223,7 @@ export function SaleDetail({ saleId }: { saleId: string }) {
         </div>
       ) : null}
 
-      {s.notes ? <p className="text-sm text-muted">Note: {s.notes}</p> : null}
+      {s.notes ? <p className="text-sm text-muted">{t('Note: {note}', { note: s.notes })}</p> : null}
 
       <Attachments entityType="sale" entityId={s.id} />
 
@@ -248,7 +249,7 @@ export function CreditNoteForm({ sale, onDone }: { sale: SaleDto; onDone: () => 
   const [settlement, setSettlement] = React.useState<string>(defaultSettlement);
   const [noteDate, setNoteDate] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
-  const [key] = React.useState(newIdempotencyKey);
+  const submitKey = useSubmitKey();
   const [result, setResult] = React.useState<{ creditNote: CreditNoteDto; balanceAfterPaise: number | null } | null>(null);
 
   const submit = useMutation({
@@ -256,7 +257,7 @@ export function CreditNoteForm({ sale, onDone }: { sale: SaleDto; onDone: () => 
       api<{ creditNote: CreditNoteDto; sale: SaleDto; balanceAfterPaise: number | null }>(path(`sales/${sale.id}/credit-notes`), {
         method: 'POST',
         body,
-        headers: { 'Idempotency-Key': key },
+        headers: submitKey.headers(),
       }),
     onSuccess: (r) => {
       setResult(r);
@@ -277,7 +278,7 @@ export function CreditNoteForm({ sale, onDone }: { sale: SaleDto; onDone: () => 
         </div>
         <p className="mt-3 text-lg font-semibold">{t('Credit note {n} issued', { n: result.creditNote.noteNumber })}</p>
         <p className="num mt-1 text-2xl font-semibold">{inr(result.creditNote.totalPaise)}</p>
-        <p className="mt-1 text-sm text-muted">{SETTLEMENT_LABELS[result.creditNote.settlement]}</p>
+        <p className="mt-1 text-sm text-muted">{tx(SETTLEMENT_LABELS[result.creditNote.settlement])}</p>
         {result.balanceAfterPaise !== null ? (
           <p className="num mt-3 rounded-lg bg-navy-50 px-3 py-2 text-sm">
             {result.balanceAfterPaise < 0 ? (
@@ -338,7 +339,7 @@ export function CreditNoteForm({ sale, onDone }: { sale: SaleDto; onDone: () => 
   return (
     <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
       <p className="text-sm text-muted">
-        Returning items from <strong className="text-ink">{sale.invoiceNumber}</strong>. The original invoice stays unchanged; a credit note records the return and reverses the GST.
+        {t('Returning items from {invoice}. The original invoice stays unchanged; a credit note records the return and reverses the GST.', { invoice: sale.invoiceNumber })}
       </p>
       <ul className="divide-y divide-line rounded-xl border border-line">
         {lines.map(({ item, remaining, raw }) => (
@@ -346,7 +347,7 @@ export function CreditNoteForm({ sale, onDone }: { sale: SaleDto; onDone: () => 
             <span className="min-w-0 text-sm">
               <span className="block font-medium">{item.name}</span>
               <span className="block text-xs text-muted">
-                Sold {milliToQty(item.quantityMilli)}{item.unit ? ` ${item.unit}` : ''} · can return {milliToQty(remaining)}
+                {t('Sold {sold} · can return {left}', { sold: `${milliToQty(item.quantityMilli)}${item.unit ? ` ${item.unit}` : ''}`, left: milliToQty(remaining) })}
               </span>
             </span>
             {remaining > 0 ? (
@@ -374,7 +375,7 @@ export function CreditNoteForm({ sale, onDone }: { sale: SaleDto; onDone: () => 
         ))}
       </ul>
       <Field id="cn-reason" label={t('Reason')}>
-        <Input id="cn-reason" maxLength={300} placeholder="e.g. Damaged packet" value={reason} onChange={(e) => setReason(e.target.value)} />
+        <Input id="cn-reason" maxLength={300} placeholder={t('e.g. Damaged packet')} value={reason} onChange={(e) => setReason(e.target.value)} />
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field

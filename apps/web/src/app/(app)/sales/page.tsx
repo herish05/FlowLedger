@@ -146,7 +146,7 @@ function InvoicesList({ p, setP }: { p: Params; setP: (patch: Partial<Params>) =
                     <span className="block truncate font-medium">{s.customerName ?? s.buyerName ?? t('Walk-in customer')}</span>
                     <span className="block truncate text-xs text-muted">
                       {s.invoiceNumber} · {date(s.saleDate)} · {tx(SALE_MODE_LABELS[s.paymentMode])}
-                      {s.dueDate && s.paymentMode === 'credit' ? ` · due ${date(s.dueDate)}` : ''}
+                      {s.dueDate && s.paymentMode === 'credit' ? ` · ${t('due {date}', { date: date(s.dueDate) })}` : ''}
                     </span>
                   </span>
                   <span className="flex shrink-0 flex-col items-end gap-1">
@@ -210,7 +210,7 @@ function CreditNotesList({ page, onPage, onOpenSale }: { page: number; onPage: (
 
 export default function SalesPage() {
   const { can } = useOrg();
-  if (!can('sales.read')) return <NoAccess what="sales" />;
+  if (!can('sales.read')) return <NoAccess />;
   return (
     <Suspense>
       <SalesView />

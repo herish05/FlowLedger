@@ -156,7 +156,7 @@ export function assessEntry(e: TrustEntry, today: LocalDate, graceDays: number):
   } else {
     outcome = 'open_not_due';
   }
-  // A settlement made only by returns (credit notes) says nothing about repayment behaviour.
+  // A settlement made only by returns or discounts says nothing about repayment behaviour.
   const settledOnlyByReturns = settledOn !== null && byPayment === 0;
   const weight = eventDate && confirmed && !settledOnlyByReturns ? recencyWeight(eventDate, today) : 0;
   const counted = weight > 0 && (outcome === 'on_time' || outcome === 'late' || outcome === 'open_overdue');
@@ -165,7 +165,7 @@ export function assessEntry(e: TrustEntry, today: LocalDate, graceDays: number):
     : !e.dueDate
       ? 'No agreed due date: punctuality cannot be judged.'
       : settledOnlyByReturns
-        ? 'Settled by a return: neutral.'
+        ? 'Settled by a return or a discount: neutral.'
         : weight === 0 && eventDate
           ? 'Older than 12 months: no longer counted.'
           : weight === 0.5

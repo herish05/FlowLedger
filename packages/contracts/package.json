@@ -11,11 +11,11 @@
   },
   "dependencies": {
     "@flowledger/domain": "workspace:*",
-    "zod": "4.1.13"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "typescript": "5.9.3",
-    "vitest": "3.2.7",
+    "vitest": "4.1.12",
     "@types/node": "22.20.7"
   },
   "files": [

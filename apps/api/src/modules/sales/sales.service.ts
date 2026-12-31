@@ -681,6 +681,7 @@ export class SalesService {
     const [sale] = await tx.select().from(sales).where(eq(sales.id, saleId)).for('update');
     if (!sale) throw notFound('Invoice');
 
+    if (sale.creditTransactionId) await this.ledger.assertNoDiscount(tx, sale.creditTransactionId);
     const today = this.ledger.today(ctx);
     const noteDate = input.noteDate ?? today;
     if (noteDate > today) throw new AppError('VALIDATION_FAILED', 422, 'A credit note cannot be dated in the future');
@@ -722,6 +723,14 @@ export class SalesService {
     const costPaise = computed.every((c) => c.item.costPricePaise !== null)
       ? computed.reduce((s, c) => s + Math.round((c.item.costPricePaise! * c.quantityMilli) / 1000), 0)
       : null;
+
+    // Money can only be handed back for goods that were paid for. Otherwise the return just lowers what is owed.
+    if (settlement !== 'adjust_balance' && sale.creditTransactionId) {
+      const own = (await loadDebitItems(tx, ctx.orgId, sale.customerId!)).find((i) => i.id === sale.creditTransactionId);
+      if (own && own.amount > own.allocated) {
+        throw new AppError('VALIDATION_FAILED', 422, 'This invoice is not fully paid yet. Reduce the customer\'s balance instead of giving money back.');
+      }
+    }
 
     const org = await this.org(tx, ctx.orgId);
     const fy = financialYear(noteDate);

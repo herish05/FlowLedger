@@ -21,7 +21,7 @@ import { APP_CONFIG, type AppConfig } from '../../common/config';
 import { AuditService } from '../../common/audit';
 import { hashIp, maskPhone, randomOtp, randomToken, sha256, hmacHex } from '../../common/crypto';
 import { DbService } from '../../common/db';
-import { AppError, notFound } from '../../common/errors';
+import { AppError, notFound, invalidState } from '../../common/errors';
 import { customerStatementInTx } from '../customers/customers.service';
 import { MESSAGING_PROVIDER } from '../messaging/messaging.module';
 import { renderReceiptPdf, type ReceiptData } from '../payments/receipt-pdf';
@@ -60,6 +60,9 @@ export class PortalService {
    * least one shop has the number on a customer record and the portal on; at most 5 per hour per number.
    */
   async requestOtp(phone: string, client: PortalClient): Promise<{ ok: true; expiresInSeconds: number }> {
+    if (!this.messaging.supports('sms')) {
+      throw new AppError('INVALID_STATE', 409, 'Sign-in by SMS code is not available yet. Ask your shop for your account link.');
+    }
     const linked = await this.accountIds(phone);
     const [recent] = await this.db.db
       .select({ n: sql<number>`count(*)::int` })
@@ -195,9 +198,9 @@ export class PortalService {
           canQuery: e.status === 'posted' && !(e.open_query as unknown as boolean),
         })),
         payments: pays
-          .filter((p) => p.method !== 'credit_note')
+          .filter((p) => p.method !== 'credit_note' && p.method !== 'waiver')
           .sort((a, b) => b.paymentDate.localeCompare(a.paymentDate))
-          .map((p) => ({ id: p.id, reference: p.reference, date: p.paymentDate, method: p.method, amountPaise: p.amountPaise })),
+          .map((p) => ({ id: p.id, reference: p.reference, date: p.paymentDate, method: p.method, amountPaise: p.amountPaise, reversed: p.reversedAt !== null })),
         contact: { email: c?.email ?? null, address: c?.address ?? null },
         payOptions,
       };
@@ -333,7 +336,7 @@ export class PortalService {
       .from(creditTransactions)
       .where(and(eq(creditTransactions.orgId, orgId), eq(creditTransactions.customerId, customerId), eq(creditTransactions.id, entryId)))
       .for('update');
-    if (!entry || entry.kind === 'reversal') throw notFound('Entry');
+    if (!entry || (entry.kind !== 'udhaar' && entry.kind !== 'opening_balance')) throw notFound('Entry');
     return entry;
   }
 
@@ -390,19 +393,21 @@ export async function loadReceiptData(tx: TenantTx, orgId: string, paymentId: st
     .select()
     .from(payments)
     .where(and(eq(payments.orgId, orgId), eq(payments.id, paymentId), eq(payments.verificationStatus, 'verified')));
-  if (!p || p.method === 'credit_note' || (customerId && p.customerId !== customerId)) throw notFound('Payment');
+  if (!p || p.method === 'credit_note' || p.method === 'waiver' || (customerId && p.customerId !== customerId)) throw notFound('Payment');
+  if (p.reversedAt) throw invalidState('This payment was undone, so it has no receipt');
   const [org] = await tx.select().from(organizations).where(eq(organizations.id, orgId));
   const [c] = await tx.select({ name: customers.name }).from(customers).where(eq(customers.id, p.customerId));
   const applied = await tx.execute<{ reference: string; amount: string }>(sql`
     select ct.reference, pa.amount_paise as amount from payment_allocations pa join credit_transactions ct on ct.id = pa.credit_transaction_id
     where pa.payment_id = ${p.id} and pa.voided_at is null order by pa.created_at`);
-  // Balance right after this payment, in recording order.
+  // Balance right after this payment, in recording order. The time stays inside SQL: a JS Date would drop the
+  // microseconds, and the payment itself would then look later than its own timestamp.
   const [after] = (
     await tx.execute<{ balance: string }>(sql`
       select coalesce((select sum(case when kind = 'reversal' then -amount_paise else amount_paise end) from credit_transactions
-                       where customer_id = ${p.customerId} and created_at <= ${p.createdAt}), 0)
+                       where customer_id = ${p.customerId} and created_at <= (select created_at from payments where id = ${p.id})), 0)
            - coalesce((select sum(amount_paise) from payments where customer_id = ${p.customerId} and verification_status = 'verified'
-                       and created_at <= ${p.createdAt}), 0) as balance`)
+                       and created_at <= (select created_at from payments where id = ${p.id})), 0) as balance`)
   ).rows;
   return {
     shopName: org?.name ?? '',

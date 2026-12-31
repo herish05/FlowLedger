@@ -20,7 +20,7 @@ const BAND_LABEL: Record<string, string> = { excellent: l('Excellent'), good: l(
 export default function TrustOverviewPage() {
   const { path, can } = useOrg();
   const q = useQuery({ queryKey: ['trust-overview'], queryFn: () => api<Overview>(path('trust/overview')), enabled: can('reports.read') });
-  if (!can('reports.read')) return <NoAccess what="the repayment overview" />;
+  if (!can('reports.read')) return <NoAccess />;
   const d = q.data;
   return (
     <div>

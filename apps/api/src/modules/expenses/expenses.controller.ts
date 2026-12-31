@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Patch, Post, Query, Res } from '@nestjs/common';
 import {
   createExpenseSchema,
   createRecurringExpenseSchema,
@@ -8,6 +8,8 @@ import {
   updateRecurringExpenseSchema,
   uuid,
 } from '@flowledger/contracts';
+import type { Response } from 'express';
+import { markReplay, requireIdempotencyKey } from '../../common/idempotency';
 import { Ctx, parse, RequirePermission, type OrgContext } from '../../common/request-context';
 import { ExpensesService } from './expenses.service';
 
@@ -23,8 +25,8 @@ export class ExpensesController {
 
   @Post()
   @RequirePermission('expenses.create')
-  create(@Ctx() ctx: OrgContext, @Body() body: unknown) {
-    return this.expenses.create(ctx, parse(createExpenseSchema, body));
+  async create(@Ctx() ctx: OrgContext, @Body() body: unknown, @Headers('idempotency-key') key: string | undefined, @Res({ passthrough: true }) res: Response) {
+    return markReplay(res, await this.expenses.create(ctx, parse(createExpenseSchema, body), requireIdempotencyKey(key)));
   }
 
   @Get('recurring')

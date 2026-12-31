@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Headers, Param, Post, Query, Res, StreamableFile } from '@nestjs/common';
-import { createPaymentSchema, listPaymentsQuery, uuid } from '@flowledger/contracts';
+import { createPaymentSchema, discountSchema, listPaymentsQuery, refundAdvanceSchema, reverseSchema, undoPaymentSchema, uuid } from '@flowledger/contracts';
 import type { Response } from 'express';
-import { requireIdempotencyKey } from '../../common/idempotency';
+import { markReplay, requireIdempotencyKey } from '../../common/idempotency';
 import { Ctx, parse, RequirePermission, type OrgContext } from '../../common/request-context';
 import { DbService } from '../../common/db';
 import { loadReceiptData } from '../portal/portal.service';
@@ -39,11 +39,34 @@ export class PaymentsController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const input = parse(createPaymentSchema, body);
-    const { replayed, ...result } = await this.payments.create(ctx, input, requireIdempotencyKey(key));
-    if (replayed) {
-      res.status(200).setHeader('Idempotent-Replayed', 'true');
-    }
-    return result;
+    return markReplay(res, await this.payments.create(ctx, input, requireIdempotencyKey(key)));
+  }
+
+  /** Give up part of a balance (settlement discount, bad debt). Requires `Idempotency-Key`. */
+  @Post('discounts')
+  @RequirePermission('payments.waive')
+  async discount(@Ctx() ctx: OrgContext, @Body() body: unknown, @Headers('idempotency-key') key: string | undefined, @Res({ passthrough: true }) res: Response) {
+    return markReplay(res, await this.payments.discount(ctx, parse(discountSchema, body), requireIdempotencyKey(key)));
+  }
+
+  /** Give advance money back to a customer. Requires `Idempotency-Key`. */
+  @Post('refunds')
+  @RequirePermission('payments.correct')
+  async refund(@Ctx() ctx: OrgContext, @Body() body: unknown, @Headers('idempotency-key') key: string | undefined, @Res({ passthrough: true }) res: Response) {
+    return markReplay(res, await this.payments.refund(ctx, parse(refundAdvanceSchema, body), requireIdempotencyKey(key)));
+  }
+
+  @Post('refunds/:id/undo')
+  @RequirePermission('payments.correct')
+  async undoRefund(@Ctx() ctx: OrgContext, @Param('id') id: string, @Body() body: unknown, @Headers('idempotency-key') key: string | undefined, @Res({ passthrough: true }) res: Response) {
+    return markReplay(res, await this.payments.undoRefund(ctx, parse(uuid, id), parse(reverseSchema, body).reason, requireIdempotencyKey(key)));
+  }
+
+  /** Undo a payment or a discount. The original stays in the history. Requires `Idempotency-Key`. */
+  @Post(':id/undo')
+  @RequirePermission('payments.correct')
+  async undo(@Ctx() ctx: OrgContext, @Param('id') id: string, @Body() body: unknown, @Headers('idempotency-key') key: string | undefined, @Res({ passthrough: true }) res: Response) {
+    return markReplay(res, await this.payments.undo(ctx, parse(uuid, id), parse(undoPaymentSchema, body), requireIdempotencyKey(key)));
   }
 
   @Get(':id')

@@ -62,7 +62,7 @@ beforeEach(async () => {
 describe('reminders', () => {
   it('sends a polite 7-day overdue reminder with live amounts', async () => {
     const f = await fixture({ dueDate: '2026-11-19', amount: 85000 });
-    const scan = await scanReminders(app, NOON_IST, enqueue);
+    const scan = await scanReminders(app, provider, NOON_IST, enqueue);
     expect(scan.queued).toBe(1);
     expect(await sendReminder(app, provider, queued[0]!.data, NOON_IST)).toBe('sent');
     expect(provider.outbox).toHaveLength(1);
@@ -74,7 +74,7 @@ describe('reminders', () => {
 
   it('Scenario 14: a customer who paid after the scan is not reminded', async () => {
     const f = await fixture({ dueDate: '2026-11-26', amount: 50000 });
-    await scanReminders(app, NOON_IST, enqueue);
+    await scanReminders(app, provider, NOON_IST, enqueue);
     expect(queued).toHaveLength(1);
     await pay(f, 50000);
     expect(await sendReminder(app, provider, queued[0]!.data, NOON_IST)).toBe('cancelled_paid');
@@ -84,8 +84,8 @@ describe('reminders', () => {
 
   it('Scenario 16: running the scan and the send twice produces exactly one message', async () => {
     const f = await fixture({ dueDate: '2026-11-23', amount: 1000 });
-    await scanReminders(app, NOON_IST, enqueue);
-    await scanReminders(app, NOON_IST, enqueue);
+    await scanReminders(app, provider, NOON_IST, enqueue);
+    await scanReminders(app, provider, NOON_IST, enqueue);
     expect(queued).toHaveLength(1);
     expect(await sendReminder(app, provider, queued[0]!.data, NOON_IST)).toBe('sent');
     expect(await sendReminder(app, provider, queued[0]!.data, NOON_IST)).toBe('already_sent');
@@ -95,7 +95,7 @@ describe('reminders', () => {
 
   it('Scenario 15: provider outage is logged and retried; nothing is marked sent until accepted', async () => {
     const f = await fixture({ dueDate: '2026-11-19', amount: 1000 });
-    await scanReminders(app, NOON_IST, enqueue);
+    await scanReminders(app, provider, NOON_IST, enqueue);
     provider.simulateOutage();
     await expect(sendReminder(app, provider, queued[0]!.data, NOON_IST)).rejects.toBeInstanceOf(RetryableSendError);
     expect((await logsFor(f.orgId))[0]).toMatchObject({ status: 'failed', attempts: 1 });
@@ -108,18 +108,18 @@ describe('reminders', () => {
 
   it('respects quiet hours, consent, missing phone and non-matching days', async () => {
     await fixture({ dueDate: '2026-11-19', amount: 1000 });
-    expect((await scanReminders(app, NIGHT_IST, enqueue)).skippedQuietHours).toBe(1);
+    expect((await scanReminders(app, provider, NIGHT_IST, enqueue)).skippedQuietHours).toBe(1);
     await owner.db.execute(sql`update organizations set status = 'closed'`);
     await fixture({ dueDate: '2026-11-19', amount: 1000, consent: false });
     await fixture({ dueDate: '2026-11-19', amount: 1000, phone: null });
     await fixture({ dueDate: '2026-11-20', amount: 1000 }); // 6 days overdue: no rule matches
-    expect((await scanReminders(app, NOON_IST, enqueue)).queued).toBe(0);
+    expect((await scanReminders(app, provider, NOON_IST, enqueue)).queued).toBe(0);
   });
 
   it('uses the customer’s preferred language when a template exists', async () => {
     const f = await fixture({ dueDate: '2026-11-29', amount: 25000 });
     await owner.db.execute(sql`update customers set preferred_language = 'hi' where id = ${f.customerId}`);
-    await scanReminders(app, NOON_IST, enqueue);
+    await scanReminders(app, provider, NOON_IST, enqueue);
     await sendReminder(app, provider, queued[0]!.data, NOON_IST);
     expect(provider.outbox[0]!.body).toContain('नमस्ते Rahul');
     expect(provider.outbox[0]!.body).toContain('₹250');
@@ -129,7 +129,7 @@ describe('reminders', () => {
 describe('reminders: feature pack', () => {
   it('a partial payment after the scan lowers the amount in the message', async () => {
     const f = await fixture({ dueDate: '2026-11-19', amount: 85000 });
-    await scanReminders(app, NOON_IST, enqueue);
+    await scanReminders(app, provider, NOON_IST, enqueue);
     await pay(f, 35000);
     expect(await sendReminder(app, provider, queued[0]!.data, NOON_IST)).toBe('sent');
     expect(provider.outbox[0]!.body).toContain('₹500');
@@ -138,29 +138,29 @@ describe('reminders: feature pack', () => {
 
   it('customer opt-out cancels a queued reminder and stops future scans', async () => {
     const f = await fixture({ dueDate: '2026-11-19', amount: 1000 });
-    await scanReminders(app, NOON_IST, enqueue);
+    await scanReminders(app, provider, NOON_IST, enqueue);
     await owner.db.execute(sql`update customers set reminders_opted_out_at = now() where id = ${f.customerId}`);
     expect(await sendReminder(app, provider, queued[0]!.data, NOON_IST)).toBe('cancelled');
     expect((await logsFor(f.orgId))[0]).toMatchObject({ status: 'cancelled', error: 'Customer opted out of reminders' });
     queued = [];
-    expect((await scanReminders(app, new Date('2026-11-27T06:30:00Z'), enqueue)).queued).toBe(0);
+    expect((await scanReminders(app, provider, new Date('2026-11-27T06:30:00Z'), enqueue)).queued).toBe(0);
   });
 
   it('uses the customer schedule over the business default and respects the minimum gap', async () => {
     const f = await fixture({ dueDate: '2026-11-16', amount: 1000 }); // 10 days overdue on 26 Nov
-    expect((await scanReminders(app, NOON_IST, enqueue)).queued).toBe(0); // business default: -3,0,3,7
+    expect((await scanReminders(app, provider, NOON_IST, enqueue)).queued).toBe(0); // business default: -3,0,3,7
     await owner.db.execute(sql`update customers set reminder_offsets = '{9,10}' where id = ${f.customerId}`);
     // Day 9 (25 Nov): sent. Day 10 (26 Nov): blocked by the 2-day minimum gap.
-    await scanReminders(app, new Date('2026-11-25T06:30:00Z'), enqueue);
+    await scanReminders(app, provider, new Date('2026-11-25T06:30:00Z'), enqueue);
     expect(await sendReminder(app, provider, queued[0]!.data, new Date('2026-11-25T06:30:00Z'))).toBe('sent');
     queued = [];
-    expect((await scanReminders(app, NOON_IST, enqueue)).queued).toBe(0);
+    expect((await scanReminders(app, provider, NOON_IST, enqueue)).queued).toBe(0);
   });
 
   it('sends by email when chosen, and Punjabi customers get the Punjabi template', async () => {
     const f = await fixture({ dueDate: '2026-11-19', amount: 85000 });
     await owner.db.execute(sql`update customers set reminder_channel = 'email', email = 'rahul@example.test', preferred_language = 'pa' where id = ${f.customerId}`);
-    await scanReminders(app, NOON_IST, enqueue);
+    await scanReminders(app, provider, NOON_IST, enqueue);
     await sendReminder(app, provider, queued[0]!.data, NOON_IST);
     expect(provider.outbox[0]).toMatchObject({ channel: 'email', to: 'rahul@example.test' });
     expect(provider.outbox[0]!.body).toBe(

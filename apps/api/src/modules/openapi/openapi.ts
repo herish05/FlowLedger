@@ -31,6 +31,9 @@ import {
   createCustomerSchema,
   createDisputeSchema,
   createPaymentSchema,
+  discountSchema,
+  refundAdvanceSchema,
+  undoPaymentSchema,
   createPromiseSchema,
   createUdhaarSchema,
   creditLimitsSchema,
@@ -136,7 +139,7 @@ export const ROUTES: RouteDoc[] = [
   { method: 'get', path: '/orgs/{orgId}/dashboard', tag: 'Business', summary: 'Overview numbers and alerts', permission: 'dashboard.read' },
 
   { method: 'get', path: '/orgs/{orgId}/customers', tag: 'Customers', summary: 'List customers with live balances', permission: 'customers.read', query: listCustomersQuery },
-  { method: 'post', path: '/orgs/{orgId}/customers', tag: 'Customers', summary: 'Quick-create a customer (name only is enough)', permission: 'customers.write', body: createCustomerSchema },
+  { method: 'post', path: '/orgs/{orgId}/customers', tag: 'Customers', summary: 'Quick-create a customer (name only is enough)', permission: 'customers.write', body: createCustomerSchema, idempotent: true },
   { method: 'get', path: '/orgs/{orgId}/customers/{id}', tag: 'Customers', summary: 'Customer profile, totals and behaviour indicators', permission: 'customers.read' },
   { method: 'patch', path: '/orgs/{orgId}/customers/{id}', tag: 'Customers', summary: 'Update contact details and reminder settings', permission: 'customers.write', body: updateCustomerSchema },
   { method: 'put', path: '/orgs/{orgId}/customers/{id}/credit-limits', tag: 'Customers', summary: 'Set credit limit and policy', permission: 'customers.manage_credit', body: creditLimitsSchema },
@@ -146,7 +149,7 @@ export const ROUTES: RouteDoc[] = [
 
   { method: 'get', path: '/orgs/{orgId}/udhaar', tag: 'Udhaar', summary: 'List udhaar entries', permission: 'udhaar.read', query: listUdhaarQuery },
   { method: 'get', path: '/orgs/{orgId}/udhaar/credit-check', tag: 'Udhaar', summary: 'Check a new amount against credit limits', permission: 'udhaar.create' },
-  { method: 'post', path: '/orgs/{orgId}/udhaar', tag: 'Udhaar', summary: 'Record udhaar', permission: 'udhaar.create', body: createUdhaarSchema },
+  { method: 'post', path: '/orgs/{orgId}/udhaar', tag: 'Udhaar', summary: 'Record udhaar', permission: 'udhaar.create', body: createUdhaarSchema, idempotent: true },
   { method: 'get', path: '/orgs/{orgId}/udhaar/{id}', tag: 'Udhaar', summary: 'Entry detail', permission: 'udhaar.read' },
   { method: 'post', path: '/orgs/{orgId}/udhaar/{id}/correct', tag: 'Udhaar', summary: 'Correct an entry (reversal + optional replacement)', permission: 'udhaar.correct', body: correctUdhaarSchema },
   { method: 'post', path: '/orgs/{orgId}/udhaar/{id}/ack/link', tag: 'Acknowledgement', summary: 'Create a secure acknowledgement link', permission: 'acknowledgements.send' },
@@ -156,6 +159,10 @@ export const ROUTES: RouteDoc[] = [
 
   { method: 'get', path: '/orgs/{orgId}/payments', tag: 'Payments', summary: 'List payments', permission: 'payments.read', query: listPaymentsQuery },
   { method: 'post', path: '/orgs/{orgId}/payments', tag: 'Payments', summary: 'Record a payment (auto or manual allocation)', permission: 'payments.create', body: createPaymentSchema, idempotent: true },
+  { method: 'post', path: '/orgs/{orgId}/payments/discounts', tag: 'Payments', summary: 'Give up part of a balance (settlement discount, bad debt)', permission: 'payments.waive', body: discountSchema, idempotent: true },
+  { method: 'post', path: '/orgs/{orgId}/payments/refunds', tag: 'Payments', summary: 'Give advance money back to a customer', permission: 'payments.correct', body: refundAdvanceSchema, idempotent: true },
+  { method: 'post', path: '/orgs/{orgId}/payments/refunds/{id}/undo', tag: 'Payments', summary: 'Undo a refund', permission: 'payments.correct', body: reverseSchema, idempotent: true },
+  { method: 'post', path: '/orgs/{orgId}/payments/{id}/undo', tag: 'Payments', summary: 'Undo a payment or a discount (kept in history)', permission: 'payments.correct', body: undoPaymentSchema, idempotent: true },
   { method: 'get', path: '/orgs/{orgId}/payments/{id}', tag: 'Payments', summary: 'Payment with allocation history', permission: 'payments.read' },
 
   { method: 'get', path: '/orgs/{orgId}/disputes', tag: 'Disputes', summary: 'List disputes and customer queries', permission: 'disputes.read', query: listDisputesQuery },
@@ -178,15 +185,16 @@ export const ROUTES: RouteDoc[] = [
 
   { method: 'get', path: '/orgs/{orgId}/payables/summary', tag: 'Payables', summary: 'What you owe suppliers: totals, aging, upcoming', permission: 'payables.read' },
   { method: 'get', path: '/orgs/{orgId}/payables/bills', tag: 'Payables', summary: 'List supplier bills', permission: 'payables.read', query: listBillsQuery },
-  { method: 'post', path: '/orgs/{orgId}/payables/bills', tag: 'Payables', summary: 'Record a supplier bill (purchase on credit)', permission: 'payables.create', body: createBillSchema },
+  { method: 'post', path: '/orgs/{orgId}/payables/bills', tag: 'Payables', summary: 'Record a supplier bill (purchase on credit)', permission: 'payables.create', body: createBillSchema, idempotent: true },
   { method: 'get', path: '/orgs/{orgId}/payables/bills/{id}', tag: 'Payables', summary: 'Bill detail', permission: 'payables.read' },
   { method: 'post', path: '/orgs/{orgId}/payables/bills/{id}/reverse', tag: 'Payables', summary: 'Reverse a bill', permission: 'payables.correct', body: reverseSchema },
   { method: 'get', path: '/orgs/{orgId}/payables/payments', tag: 'Payables', summary: 'List supplier payments', permission: 'payables.read', query: listSupplierPaymentsQuery },
   { method: 'post', path: '/orgs/{orgId}/payables/payments', tag: 'Payables', summary: 'Pay a supplier (auto or manual allocation)', permission: 'payables.create', body: createSupplierPaymentSchema, idempotent: true },
+  { method: 'post', path: '/orgs/{orgId}/payables/payments/{id}/undo', tag: 'Payables', summary: 'Undo a payment to a supplier (kept in history)', permission: 'payables.correct', body: undoPaymentSchema, idempotent: true },
   { method: 'get', path: '/orgs/{orgId}/payables/payments/{id}', tag: 'Payables', summary: 'Supplier payment with allocations', permission: 'payables.read' },
 
   { method: 'get', path: '/orgs/{orgId}/expenses', tag: 'Expenses', summary: 'List expenses with category totals', permission: 'expenses.read', query: listExpensesQuery },
-  { method: 'post', path: '/orgs/{orgId}/expenses', tag: 'Expenses', summary: 'Record an expense', permission: 'expenses.create', body: createExpenseSchema },
+  { method: 'post', path: '/orgs/{orgId}/expenses', tag: 'Expenses', summary: 'Record an expense', permission: 'expenses.create', body: createExpenseSchema, idempotent: true },
   { method: 'get', path: '/orgs/{orgId}/expenses/recurring', tag: 'Expenses', summary: 'Recurring schedules with due occurrences', permission: 'expenses.read' },
   { method: 'post', path: '/orgs/{orgId}/expenses/recurring', tag: 'Expenses', summary: 'Create a recurring schedule (never auto-posts)', permission: 'expenses.correct', body: createRecurringExpenseSchema },
   { method: 'patch', path: '/orgs/{orgId}/expenses/recurring/{id}', tag: 'Expenses', summary: 'Pause, resume or change a schedule', permission: 'expenses.correct', body: updateRecurringExpenseSchema },
@@ -206,6 +214,8 @@ export const ROUTES: RouteDoc[] = [
 
   { method: 'get', path: '/orgs/{orgId}/reminders', tag: 'Reminders', summary: 'Reminder history with delivery status', permission: 'customers.read', query: listRemindersQuery },
   { method: 'get', path: '/orgs/{orgId}/reminders/upcoming', tag: 'Reminders', summary: 'Reminders that would go out if nothing is paid (projection)', permission: 'customers.read', query: upcomingRemindersQuery },
+  { method: 'get', path: '/orgs/{orgId}/reminders/to-send', tag: 'Reminders', summary: 'Reminders the shop sends from its own WhatsApp (channel not connected)', permission: 'customers.read' },
+  { method: 'post', path: '/orgs/{orgId}/reminders/to-send/{customerId}/opened', tag: 'Reminders', summary: 'The shop opened this reminder in its own WhatsApp', permission: 'acknowledgements.send' },
   { method: 'post', path: '/orgs/{orgId}/reminders/pause', tag: 'Reminders', summary: 'Pause all reminders (cancels pending ones)', permission: 'reminders.manage' },
   { method: 'post', path: '/orgs/{orgId}/reminders/resume', tag: 'Reminders', summary: 'Resume reminders', permission: 'reminders.manage' },
   { method: 'post', path: '/orgs/{orgId}/reminders/{id}/cancel', tag: 'Reminders', summary: 'Cancel a reminder before it is sent', permission: 'reminders.manage' },

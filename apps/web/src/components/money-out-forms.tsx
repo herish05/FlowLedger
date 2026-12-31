@@ -18,6 +18,7 @@ import {
 } from '@flowledger/contracts';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import { useOrg } from '@/lib/session';
+import { useSubmitKey } from '@/lib/submit-key';
 import {
   addDays,
   cn,
@@ -26,14 +27,13 @@ import {
   inr,
   METHOD_LABELS,
   MONEY_OUT_KEYS,
-  newIdempotencyKey,
   paiseToInput,
   rupeesToPaise,
 } from '@/lib/utils';
 import { useDebounced } from './customer-picker';
 import { Button } from './ui/button';
 import { Field, Input, Select, Textarea } from './ui/input';
-import { t } from '@/lib/i18n/translate';
+import { t, tx } from '@/lib/i18n/translate';
 
 export function useInvalidateMoneyOut() {
   const qc = useQueryClient();
@@ -240,7 +240,7 @@ export function SupplierPicker({
               className={cn('flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2.5 text-sm font-medium text-navy-700', active === items.length && 'bg-navy-50')}
             >
               {create.isPending ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
-              Add new supplier “{query.trim()}”
+              {t('Add new supplier “{name}”', { name: query.trim() })}
             </li>
           ) : null}
         </ul>
@@ -295,7 +295,7 @@ export function SupplierForm({ existing, onSaved }: { existing?: SupplierDetail;
     try {
       const s = await save.mutateAsync(body);
       invalidate();
-      toast.success(existing ? t('Supplier updated') : `Added ${s.name}`);
+      toast.success(existing ? t('Supplier updated') : t('{name} added', { name: s.name }));
       onSaved(s);
     } catch (e) {
       if (e instanceof ApiError) for (const [k, m] of Object.entries(e.fieldErrors)) form.setError(k as keyof SupplierValues, { message: m });
@@ -316,7 +316,7 @@ export function SupplierForm({ existing, onSaved }: { existing?: SupplierDetail;
           <Input id="sup-terms" inputMode="numeric" placeholder="e.g. 15" aria-invalid={!!errors.paymentTermsDays} {...form.register('paymentTermsDays')} />
         </Field>
       </div>
-      <Field id="sup-gstin" label="GSTIN" optional hint="15 characters, e.g. 03AABCU9603R1ZX" error={errors.gstin?.message}>
+      <Field id="sup-gstin" label="GSTIN" optional hint={t('15 characters, e.g. 03AABCU9603R1ZX')} error={errors.gstin?.message}>
         <Input id="sup-gstin" className="uppercase" maxLength={15} autoComplete="off" aria-invalid={!!errors.gstin} {...form.register('gstin')} />
       </Field>
       <Field id="sup-address" label={t('Address')} optional>
@@ -364,7 +364,8 @@ export function BillForm({ initialSupplierId, onDone }: { initialSupplierId?: st
   const amountPaise = rupeesToPaise(form.watch('amount'));
   const billDate = form.watch('billDate') || today;
   const dueDate = form.watch('dueDate');
-  const save = useMutation({ mutationFn: (body: object) => api<BillDto>(path('payables/bills'), { method: 'POST', body }) });
+  const submitKey = useSubmitKey();
+  const save = useMutation({ mutationFn: (body: object) => api<BillDto>(path('payables/bills'), { method: 'POST', body, headers: submitKey.headers() }) });
 
   const onSubmit = form.handleSubmit(async (v) => {
     form.clearErrors();
@@ -410,8 +411,9 @@ export function BillForm({ initialSupplierId, onDone }: { initialSupplierId?: st
         notes: v.notes.trim() || undefined,
         items: lineItems.length ? lineItems : undefined,
       });
+      submitKey.renew();
       invalidate();
-      toast.success(`Bill ${b.reference} recorded`);
+      toast.success(t('Bill {ref} recorded', { ref: b.reference }));
       onDone(b);
     } catch (e) {
       if (e instanceof ApiError) for (const [k, m] of Object.entries(e.fieldErrors)) form.setError(k as keyof BillValues, { message: m });
@@ -429,7 +431,7 @@ export function BillForm({ initialSupplierId, onDone }: { initialSupplierId?: st
         <RupeeInput id="bill-amount" invalid={!!errors.amount} {...form.register('amount')} />
       </Field>
       <Field id="bill-desc" label={t('Description')} error={errors.description?.message}>
-        <Input id="bill-desc" placeholder="e.g. FMCG stock" maxLength={200} aria-invalid={!!errors.description} {...form.register('description')} />
+        <Input id="bill-desc" placeholder={t('e.g. FMCG stock')} maxLength={200} aria-invalid={!!errors.description} {...form.register('description')} />
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field id="bill-no" label={t('Supplier’s bill no.')} optional hint={t('Prevents recording the same paper bill twice.')}>
@@ -455,14 +457,14 @@ export function BillForm({ initialSupplierId, onDone }: { initialSupplierId?: st
                 onClick={() => form.setValue('dueDate', active ? '' : d)}
                 className={cn('h-10 rounded-full border px-4 text-sm font-medium', active ? 'border-navy-900 bg-navy-900 text-white' : 'border-line bg-surface hover:bg-navy-50')}
               >
-                {days} days
+                {t('{n} days', { n: days })}
               </button>
             );
           })}
           <label className="sr-only" htmlFor="bill-due">{t('Pick due date')}</label>
           <input id="bill-due" type="date" min={billDate} className="h-10 rounded-full border border-line bg-surface px-3 text-sm" {...form.register('dueDate')} />
         </div>
-        {dueDate ? <p className="mt-1.5 text-sm text-muted">Due {date(dueDate)}</p> : null}
+        {dueDate ? <p className="mt-1.5 text-sm text-muted">{t('Due {date}', { date: date(dueDate) })}</p> : null}
       </fieldset>
       <button type="button" aria-expanded={showItems} onClick={() => setShowItems((s) => !s)} className="flex h-10 items-center gap-1.5 self-start text-sm font-medium text-navy-700">
         <Plus className="size-4" aria-hidden /> {showItems ? t('Hide items and notes') : t('Add items or notes')}
@@ -476,8 +478,8 @@ export function BillForm({ initialSupplierId, onDone }: { initialSupplierId?: st
             <div className="flex flex-col gap-2">
               {items.fields.map((f, i) => (
                 <div key={f.id} className="grid grid-cols-[1fr_4.5rem_6.5rem_2.75rem] items-start gap-2">
-                  <Input aria-label={`Item ${i + 1} name`} placeholder={t('Item')} aria-invalid={!!errors.items?.[i]?.name} {...form.register(`items.${i}.name`)} />
-                  <Input aria-label={`Item ${i + 1} quantity`} placeholder={t('Qty')} inputMode="decimal" {...form.register(`items.${i}.quantity`)} />
+                  <Input aria-label={t('Item {n} name', { n: i + 1 })} placeholder={t('Item')} aria-invalid={!!errors.items?.[i]?.name} {...form.register(`items.${i}.name`)} />
+                  <Input aria-label={t('Item {n} quantity', { n: i + 1 })} placeholder={t('Qty')} inputMode="decimal" {...form.register(`items.${i}.quantity`)} />
                   <Input aria-label={t('Item {n} line total in rupees', { n: i + 1 })} placeholder="₹" inputMode="decimal" className="num" aria-invalid={!!errors.items?.[i]?.amount} {...form.register(`items.${i}.amount`)} />
                   <Button type="button" variant="ghost" size="icon" aria-label={t('Remove item {n}', { n: i + 1 })} onClick={() => items.remove(i)}>
                     <Trash2 />
@@ -495,7 +497,7 @@ export function BillForm({ initialSupplierId, onDone }: { initialSupplierId?: st
         </div>
       ) : null}
       <RootError message={errors.root?.message} />
-      <Button type="submit" size="lg" loading={save.isPending}>
+      <Button type="submit" size="lg" loading={save.isPending || (prefill.isLoading && !supplier)}>
         {amountPaise ? `${t('Record bill')} · ${inr(amountPaise)}` : t('Record bill')}
       </Button>
       <p className="text-center text-xs text-muted">{t('A bill records what you owe. It doesn’t move cash until you pay the supplier.')}</p>
@@ -521,8 +523,7 @@ export function SupplierPaymentForm({ initialSupplierId, onDone }: { initialSupp
   const [manual, setManual] = React.useState(false);
   const [alloc, setAlloc] = React.useState<Record<string, string>>({});
   const [result, setResult] = React.useState<{ payment: SupplierPaymentDto; balanceAfterPaise: number } | null>(null);
-  // One key per logical submission so a double-click or retry records the payment once.
-  const idemKey = React.useRef<string>(newIdempotencyKey());
+  const submitKey = useSubmitKey();
   const prefill = usePickedSupplier(initialSupplierId);
   React.useEffect(() => {
     if (prefill.data && !supplier) setSupplier({ id: prefill.data.id, name: prefill.data.name, payablePaise: prefill.data.payablePaise });
@@ -542,11 +543,11 @@ export function SupplierPaymentForm({ initialSupplierId, onDone }: { initialSupp
       api<{ payment: SupplierPaymentDto; balanceAfterPaise: number }>(path('payables/payments'), {
         method: 'POST',
         body,
-        headers: { 'Idempotency-Key': idemKey.current },
+        headers: submitKey.headers(),
       }),
     onSuccess: (res) => {
       setResult(res);
-      idemKey.current = newIdempotencyKey();
+      submitKey.renew();
       invalidate();
     },
   });
@@ -597,7 +598,6 @@ export function SupplierPaymentForm({ initialSupplierId, onDone }: { initialSupp
     } catch (e) {
       if (e instanceof ApiError) {
         for (const [k, m] of Object.entries(e.fieldErrors)) form.setError(k as keyof SupPayValues, { message: m });
-        if (e.status === 400 || e.status === 422 || e.status === 409) idemKey.current = newIdempotencyKey();
       }
       form.setError('root', { message: errorMessage(e) });
     }
@@ -613,7 +613,7 @@ export function SupplierPaymentForm({ initialSupplierId, onDone }: { initialSupp
         <p className="mt-3 text-lg font-semibold">{t('Payment to supplier recorded')}</p>
         <p className="num mt-1 text-3xl font-semibold tracking-tight">{inr(p.amountPaise)}</p>
         <p className="mt-1 text-sm text-muted">
-          {p.supplierName} · {METHOD_LABELS[p.method]} · {p.reference}
+          {p.supplierName} · {tx(METHOD_LABELS[p.method])} · {p.reference}
         </p>
         <p className="num mt-3 rounded-lg bg-navy-50 px-3 py-2 text-sm">
           {result.balanceAfterPaise > 0 ? (
@@ -628,7 +628,7 @@ export function SupplierPaymentForm({ initialSupplierId, onDone }: { initialSupp
           <ul className="mt-3 w-full divide-y divide-line rounded-lg border border-line text-left text-sm">
             {p.allocations.map((a) => (
               <li key={a.id} className="flex justify-between px-3 py-2">
-                <span>Applied to {a.billReference}</span>
+                <span>{t('Applied to {bill}', { bill: a.billReference })}</span>
                 <span className="num">{inr(a.amountPaise)}</span>
               </li>
             ))}
@@ -678,8 +678,8 @@ export function SupplierPaymentForm({ initialSupplierId, onDone }: { initialSupp
       </Field>
       {supplier && balance !== null ? (
         <div className="num -mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">
-          <span>You owe {inr(balance)}</span>
-          {amountPaise ? <span>After this payment {inr(balance - amountPaise)}</span> : null}
+          <span>{t('You owe {amount}', { amount: inr(balance) })}</span>
+          {amountPaise ? <span>{t('After this payment {amount}', { amount: inr(balance - amountPaise) })}</span> : null}
           {balance > 0 ? (
             <button type="button" className="font-medium text-navy-700 hover:underline" onClick={() => form.setValue('amount', paiseToInput(balance))}>
               {t('Pay full balance')}
@@ -698,7 +698,7 @@ export function SupplierPaymentForm({ initialSupplierId, onDone }: { initialSupp
           <Select id="sp-method" {...form.register('method')}>
             {PAYMENT_METHODS.map((m) => (
               <option key={m} value={m}>
-                {METHOD_LABELS[m]}
+                {tx(METHOD_LABELS[m])}
               </option>
             ))}
           </Select>
@@ -730,9 +730,9 @@ export function SupplierPaymentForm({ initialSupplierId, onDone }: { initialSupp
                 {openBills.data?.items.map((b) => (
                   <li key={b.id} className="flex items-center justify-between gap-3 px-3 py-2">
                     <div className="min-w-0 text-sm">
-                      <p className="truncate font-medium">{b.billNumber ? `Bill ${b.billNumber}` : b.description}</p>
+                      <p className="truncate font-medium">{b.billNumber ? t('Bill {n}', { n: b.billNumber }) : b.description}</p>
                       <p className="num text-xs text-muted">
-                        {b.reference} · due {date(b.dueDate)} · open {inr(b.openPaise)}
+                        {b.reference} · {t('due {date}', { date: date(b.dueDate) })} · {t('open {amount}', { amount: inr(b.openPaise) })}
                       </p>
                     </div>
                     <Input
@@ -751,7 +751,7 @@ export function SupplierPaymentForm({ initialSupplierId, onDone }: { initialSupp
         </div>
       ) : null}
       <RootError message={errors.root?.message} />
-      <Button type="submit" size="lg" loading={submit.isPending}>
+      <Button type="submit" size="lg" loading={submit.isPending || (prefill.isLoading && !supplier)}>
         {amountPaise ? `${t('Record payment')} · ${inr(amountPaise)}` : t('Record payment')}
       </Button>
       <p className="text-center text-xs text-muted">{t('Record this after the money has actually left your account.')}</p>
@@ -778,7 +778,8 @@ export function ExpenseForm({ onDone }: { onDone: (e: ExpenseDto) => void }) {
     defaultValues: { amount: '', category: 'supplies', method: 'cash', expenseDate: '', payee: '', description: '', notes: '' },
   });
   const amountPaise = rupeesToPaise(form.watch('amount'));
-  const save = useMutation({ mutationFn: (body: object) => api<ExpenseDto>(path('expenses'), { method: 'POST', body }) });
+  const submitKey = useSubmitKey();
+  const save = useMutation({ mutationFn: (body: object) => api<ExpenseDto>(path('expenses'), { method: 'POST', body, headers: submitKey.headers() }) });
   const onSubmit = form.handleSubmit(async (v) => {
     form.clearErrors();
     let ok = true;
@@ -801,8 +802,9 @@ export function ExpenseForm({ onDone }: { onDone: (e: ExpenseDto) => void }) {
         description: v.description.trim(),
         notes: v.notes.trim() || undefined,
       });
+      submitKey.renew();
       invalidate();
-      toast.success(`Expense ${e.reference} recorded`);
+      toast.success(t('Expense {ref} recorded', { ref: e.reference }));
       onDone(e);
     } catch (e) {
       if (e instanceof ApiError) for (const [k, m] of Object.entries(e.fieldErrors)) form.setError(k as keyof ExpenseValues, { message: m });
@@ -816,14 +818,14 @@ export function ExpenseForm({ onDone }: { onDone: (e: ExpenseDto) => void }) {
         <RupeeInput id="exp-amount" autoFocus invalid={!!errors.amount} {...form.register('amount')} />
       </Field>
       <Field id="exp-desc" label={t('What was it for?')} error={errors.description?.message}>
-        <Input id="exp-desc" placeholder="e.g. Electricity bill" maxLength={200} aria-invalid={!!errors.description} {...form.register('description')} />
+        <Input id="exp-desc" placeholder={t('e.g. Electricity bill')} maxLength={200} aria-invalid={!!errors.description} {...form.register('description')} />
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field id="exp-cat" label={t('Category')}>
           <Select id="exp-cat" {...form.register('category')}>
             {EXPENSE_CATEGORIES.map((c) => (
               <option key={c} value={c}>
-                {EXPENSE_CATEGORY_LABELS[c]}
+                {tx(EXPENSE_CATEGORY_LABELS[c])}
               </option>
             ))}
           </Select>
@@ -832,7 +834,7 @@ export function ExpenseForm({ onDone }: { onDone: (e: ExpenseDto) => void }) {
           <Select id="exp-method" {...form.register('method')}>
             {PAYMENT_METHODS.map((m) => (
               <option key={m} value={m}>
-                {METHOD_LABELS[m]}
+                {tx(METHOD_LABELS[m])}
               </option>
             ))}
           </Select>
@@ -927,7 +929,7 @@ export function RecurringForm({ onDone }: { onDone: (r: RecurringExpenseDto) => 
         {t('Schedules never record anything by themselves. They appear in your cash-flow forecast and as “due” reminders that you record with one tap once you’ve actually paid.')}
       </p>
       <Field id="rec-desc" label={t('Name')} error={errors.description?.message}>
-        <Input id="rec-desc" autoFocus placeholder="e.g. Shop rent" maxLength={200} aria-invalid={!!errors.description} {...form.register('description')} />
+        <Input id="rec-desc" autoFocus placeholder={t('e.g. Shop rent')} maxLength={200} aria-invalid={!!errors.description} {...form.register('description')} />
       </Field>
       <Field id="rec-amount" label={t('Usual amount')} error={errors.amount?.message}>
         <RupeeInput id="rec-amount" invalid={!!errors.amount} {...form.register('amount')} />
@@ -946,7 +948,7 @@ export function RecurringForm({ onDone }: { onDone: (r: RecurringExpenseDto) => 
           <Select id="rec-cat" {...form.register('category')}>
             {EXPENSE_CATEGORIES.map((c) => (
               <option key={c} value={c}>
-                {EXPENSE_CATEGORY_LABELS[c]}
+                {tx(EXPENSE_CATEGORY_LABELS[c])}
               </option>
             ))}
           </Select>
@@ -955,7 +957,7 @@ export function RecurringForm({ onDone }: { onDone: (r: RecurringExpenseDto) => 
           <Select id="rec-method" {...form.register('method')}>
             {PAYMENT_METHODS.map((m) => (
               <option key={m} value={m}>
-                {METHOD_LABELS[m]}
+                {tx(METHOD_LABELS[m])}
               </option>
             ))}
           </Select>
@@ -1000,7 +1002,7 @@ export function RecordOccurrenceForm({
       }),
     onSuccess: (e) => {
       invalidate();
-      toast.success(`Recorded ${schedule.description} · ${inr(e.amountPaise)}`);
+      toast.success(t('Recorded {what} · {amount}', { what: schedule.description, amount: inr(e.amountPaise) }));
       onDone(e);
     },
     onError: (e) => setError(errorMessage(e)),
@@ -1017,7 +1019,7 @@ export function RecordOccurrenceForm({
       }}
     >
       <p className="text-sm text-muted">
-        Scheduled for <strong className="text-ink">{date(occurrence)}</strong>. Change the amount if what you paid was different.
+        {t('Scheduled for {date}. Change the amount if what you paid was different.', { date: date(occurrence) })}
       </p>
       <Field id="occ-amount" label={t('Amount paid')}>
         <RupeeInput id="occ-amount" value={amount} onChange={(e) => setAmount(e.target.value)} invalid={!amountPaise} />
@@ -1027,7 +1029,7 @@ export function RecordOccurrenceForm({
           <Select id="occ-method" value={method} onChange={(e) => setMethod(e.target.value as typeof method)}>
             {PAYMENT_METHODS.map((m) => (
               <option key={m} value={m}>
-                {METHOD_LABELS[m]}
+                {tx(METHOD_LABELS[m])}
               </option>
             ))}
           </Select>
@@ -1046,11 +1048,9 @@ export function RecordOccurrenceForm({
 
 /** Reason + confirm for any reversal (bill or expense). */
 export function ReverseForm({
-  what,
   loading,
   onSubmit,
 }: {
-  what: string;
   loading: boolean;
   onSubmit: (reason: string) => void;
 }) {
@@ -1067,13 +1067,13 @@ export function ReverseForm({
       }}
     >
       <p className="text-sm text-muted">
-        The {what} stays in your records, marked reversed, and an equal opposite entry is added. Nothing is deleted. This is saved in the audit log.
+        {t('It stays in your records, marked reversed, and an equal opposite entry is added. Nothing is deleted. This is saved in the audit log.')}
       </p>
       <Field id="rev-reason" label={t('Reason')} error={error ?? undefined}>
         <Textarea id="rev-reason" autoFocus maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} aria-invalid={!!error} />
       </Field>
       <Button type="submit" variant="danger" size="lg" loading={loading}>
-        Reverse {what}
+        {t('Reverse')}
       </Button>
     </form>
   );

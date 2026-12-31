@@ -215,18 +215,18 @@ describe('Scenario 10: payment promises', () => {
     const changed = await t.appDb.tenant({ orgId: owner.orgId }, (tx) => reevaluatePromises(tx, owner.orgId, null, addDays(today, 1)));
     expect(changed).toEqual([{ id: missed.body.id, customerId: c, status: 'missed' }]);
 
+    const resched = await owner.post(`promises/${missed.body.id}/reschedule`, { promisedDate: addDays(today, 7) }).expect(200);
+    expect(resched.body.status).toBe('upcoming');
+    let list = await owner.get(`promises?customerId=${c}`).expect(200);
+    expect(list.body.items.find((p: { id: string }) => p.id === missed.body.id).status).toBe('rescheduled');
+
     const kept = await owner.post('promises', { customerId: c, promisedAmountPaise: 50000, promisedDate: addDays(today, 3) }).expect(201);
     await owner.pay({ customerId: c, amountPaise: 30000, method: 'cash' }).expect(201);
-    let list = await owner.get(`promises?customerId=${c}`).expect(200);
+    list = await owner.get(`promises?customerId=${c}`).expect(200);
     expect(list.body.items.find((p: { id: string }) => p.id === kept.body.id)).toMatchObject({ status: 'upcoming', paidTowardsPaise: 30000 });
     await owner.pay({ customerId: c, amountPaise: 20000, method: 'upi' }).expect(201);
     list = await owner.get(`promises?customerId=${c}`).expect(200);
     expect(list.body.items.find((p: { id: string }) => p.id === kept.body.id)).toMatchObject({ status: 'fulfilled', paidTowardsPaise: 50000 });
-
-    const resched = await owner.post(`promises/${missed.body.id}/reschedule`, { promisedDate: addDays(today, 7) }).expect(200);
-    expect(resched.body.status).toBe('upcoming');
-    list = await owner.get(`promises?customerId=${c}`).expect(200);
-    expect(list.body.items.find((p: { id: string }) => p.id === missed.body.id).status).toBe('rescheduled');
 
     const detail = await owner.get(`customers/${c}`).expect(200);
     expect(detail.body.behaviour).toMatchObject({ promisesFulfilled: 1 });

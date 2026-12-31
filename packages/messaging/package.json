@@ -10,11 +10,15 @@
     "test": "vitest run"
   },
   "devDependencies": {
+    "@types/node": "22.20.7",
+    "@types/nodemailer": "8.0.2",
     "typescript": "5.9.3",
-    "vitest": "3.2.7",
-    "@types/node": "22.20.7"
+    "vitest": "4.1.12"
   },
   "files": [
     "dist"
-  ]
+  ],
+  "dependencies": {
+    "nodemailer": "11.4.1"
+  }
 }

@@ -1,8 +1,9 @@
 /** Reminder eligibility shared by the worker (sending) and the API (upcoming view), so both agree. */
 import { and, eq, inArray, sql } from 'drizzle-orm';
-import { localDateInZone, rulesFromOffsets, type LocalDate, type ReminderContext, type ReminderRule } from '@flowledger/domain';
+import { formatINR, formatLocalDate, localDateInZone, renderTemplate, rulesFromOffsets, type LocalDate, type ReminderContext, type ReminderRule } from '@flowledger/domain';
 import type { TenantTx } from './client';
 import { customerExposure } from './ledger-queries';
+import { templateBody } from './reference-data';
 import { customers, notificationLogs, organizations } from './schema';
 
 type Org = typeof organizations.$inferSelect;
@@ -65,6 +66,24 @@ export async function reminderContext(
       minGapDays: org.reminderMinGapDays,
     },
   };
+}
+
+export type ReminderTemplateKey = 'reminder.before_due' | 'reminder.on_due' | 'reminder.overdue';
+
+export function reminderTemplateKey(rule: ReminderRule): ReminderTemplateKey {
+  return rule.offsetDays < 0 ? 'reminder.before_due' : rule.offsetDays === 0 ? 'reminder.on_due' : 'reminder.overdue';
+}
+
+/** The words of a reminder: the same whether FlowLedger sends it or the shopkeeper does. */
+export function reminderText(templateKey: ReminderTemplateKey, org: Org, customer: Customer, ctx: ReminderContext, dueAmount: number): string {
+  const due = ctx.items.filter((i) => i.dueDate).sort((a, b) => (a.dueDate! < b.dueDate! ? -1 : 1))[0];
+  return renderTemplate(templateBody(templateKey, customer.preferredLanguage), {
+    customer: customer.name,
+    shop: org.name,
+    amount: formatINR(dueAmount),
+    dueDate: due?.dueDate ? formatLocalDate(due.dueDate) : '',
+    balance: formatINR(ctx.balance),
+  });
 }
 
 /**

@@ -101,9 +101,9 @@ function CustomersList() {
                     </span>
                     <span className="text-right">
                       <span className={cn('num block font-semibold', c.balancePaise < 0 && 'text-positive', c.balancePaise === 0 && 'text-subtle')}>
-                        {c.balancePaise < 0 ? `${inr(-c.balancePaise)} adv.` : inr(c.balancePaise)}
+                        {c.balancePaise < 0 ? t('{amount} adv.', { amount: inr(-c.balancePaise) }) : inr(c.balancePaise)}
                       </span>
-                      {c.overduePaise > 0 ? <span className="num block text-xs font-medium text-danger">{inr(c.overduePaise)} overdue</span> : null}
+                      {c.overduePaise > 0 ? <span className="num block text-xs font-medium text-danger">{t('{amount} overdue', { amount: inr(c.overduePaise) })}</span> : null}
                     </span>
                   </Link>
                 </li>

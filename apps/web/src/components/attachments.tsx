@@ -181,7 +181,7 @@ export function Attachments({ entityType, entityId }: { entityType: AttachmentEn
               </span>
               <span className="flex shrink-0 items-center gap-1">
                 {a.downloadable ? (
-                  <Button size="sm" variant="ghost" aria-label={`Download ${a.fileName}`} loading={busy === a.id} onClick={() => void download(a)}>
+                  <Button size="sm" variant="ghost" aria-label={t('Download {name}', { name: a.fileName })} loading={busy === a.id} onClick={() => void download(a)}>
                     <Download />
                   </Button>
                 ) : null}
@@ -191,7 +191,7 @@ export function Attachments({ entityType, entityId }: { entityType: AttachmentEn
                   </Button>
                 ) : null}
                 {canWrite ? (
-                  <Button size="sm" variant="ghost" aria-label={`Remove ${a.fileName}`} onClick={() => setRemoving(a)}>
+                  <Button size="sm" variant="ghost" aria-label={t('Remove {name}', { name: a.fileName })} onClick={() => setRemoving(a)}>
                     <Trash2 />
                   </Button>
                 ) : null}
@@ -266,7 +266,7 @@ function ReadBillDialog({ attachment, onClose }: { attachment: AttachmentDto; on
           <div className="flex flex-col gap-4 text-sm">
             <p>
               <Badge tone={q.data!.confidence === 'high' ? 'positive' : q.data!.confidence === 'medium' ? 'pending' : 'danger'}>
-                {q.data!.confidence} confidence
+                {q.data!.confidence === 'high' ? t('Clear') : q.data!.confidence === 'medium' ? t('Please check') : t('Unclear')}
               </Badge>
             </p>
             {q.data!.warnings.length ? (

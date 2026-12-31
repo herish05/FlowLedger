@@ -145,6 +145,9 @@ export class StatementsService {
 
   /** Create an expiring link for the customer and optionally send it through a messaging channel. */
   async share(ctx: OrgContext, id: string, input: z.output<typeof shareStatementSchema>): Promise<StatementShareResponse> {
+    if (input.channel !== 'link' && !this.messaging.supports(input.channel)) {
+      throw invalidState('This cannot be sent automatically yet. Create a link and share it yourself.');
+    }
     const prepared = await this.db.tx(ctx, async (tx) => {
       const s = await this.load(tx, ctx.orgId, id);
       const [c] = await tx.select().from(customers).where(eq(customers.id, s.customerId));

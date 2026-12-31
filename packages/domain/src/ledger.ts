@@ -3,13 +3,46 @@ import { addDays, compareLocalDates, diffDays, type LocalDate } from './dates';
 
 /**
  * Sign convention (business perspective, see PRD A2):
- *   debit  = customer owes more   (udhaar given, opening balance)
- *   credit = customer owes less   (payment received, reversal of an entry)
+ *   debit  = customer owes more
+ *   credit = customer owes less
  * Positive balance => customer owes the business. Negative => customer advance.
+ *
+ * Undoing something never edits it: the undo is its own dated line, and it takes back exactly the total the
+ * original line added to. That is why an undone payment lowers "payments received" instead of raising "udhaar given".
  */
-export type LedgerEntryKind = 'opening_balance' | 'udhaar' | 'reversal' | 'payment';
+export type LedgerEntryKind =
+  | 'opening_balance'
+  | 'udhaar'
+  /** A correction of an udhaar entry, or goods returned (credit note). */
+  | 'reversal'
+  | 'payment'
+  /** A payment undone (wrong customer, wrong amount, bounced cheque): the money is owed again. */
+  | 'payment_reversal'
+  /** Advance money given back to the customer. */
+  | 'refund'
+  | 'refund_reversal'
+  /** Part of the balance given up: settlement discount or bad debt. */
+  | 'discount'
+  | 'discount_reversal';
 
-export const DEBIT_KINDS: ReadonlySet<LedgerEntryKind> = new Set(['opening_balance', 'udhaar']);
+interface KindRule {
+  side: 'debit' | 'credit';
+  /** The statement total this line belongs to, and whether it adds to it or takes back from it. */
+  total: 'opening' | 'udhaar' | 'payments' | 'adjustments';
+  sign: 1 | -1;
+}
+
+const KIND_RULES: Record<LedgerEntryKind, KindRule> = {
+  opening_balance: { side: 'debit', total: 'opening', sign: 1 },
+  udhaar: { side: 'debit', total: 'udhaar', sign: 1 },
+  reversal: { side: 'credit', total: 'adjustments', sign: 1 },
+  payment: { side: 'credit', total: 'payments', sign: 1 },
+  payment_reversal: { side: 'debit', total: 'payments', sign: -1 },
+  refund: { side: 'debit', total: 'payments', sign: -1 },
+  refund_reversal: { side: 'credit', total: 'payments', sign: 1 },
+  discount: { side: 'credit', total: 'adjustments', sign: 1 },
+  discount_reversal: { side: 'debit', total: 'adjustments', sign: -1 },
+};
 
 export interface LedgerEntry {
   id: string;
@@ -35,14 +68,16 @@ export interface StatementTotals {
   totalDebits: Paise;
   totalCredits: Paise;
   totalUdhaar: Paise;
+  /** Payments received, less payments undone and advances returned. */
   totalPayments: Paise;
+  /** Corrections, returns and discounts, less discounts undone. */
   totalReversals: Paise;
   openingBalance: Paise;
   closingBalance: Paise;
 }
 
 export function isDebit(kind: LedgerEntryKind): boolean {
-  return DEBIT_KINDS.has(kind);
+  return KIND_RULES[kind].side === 'debit';
 }
 
 function compareEntries(a: LedgerEntry, b: LedgerEntry): number {
@@ -70,10 +105,12 @@ export function buildStatement(entries: readonly LedgerEntry[]): { rows: Stateme
     balance = sub(add(balance, debit), credit);
     totals.totalDebits = add(totals.totalDebits, debit);
     totals.totalCredits = add(totals.totalCredits, credit);
-    if (e.kind === 'udhaar') totals.totalUdhaar = add(totals.totalUdhaar, e.amount);
-    if (e.kind === 'opening_balance') totals.openingBalance = add(totals.openingBalance, e.amount);
-    if (e.kind === 'payment') totals.totalPayments = add(totals.totalPayments, e.amount);
-    if (e.kind === 'reversal') totals.totalReversals = add(totals.totalReversals, e.amount);
+    const { total, sign } = KIND_RULES[e.kind];
+    const signed = sign * e.amount;
+    if (total === 'opening') totals.openingBalance = add(totals.openingBalance, signed);
+    else if (total === 'udhaar') totals.totalUdhaar = add(totals.totalUdhaar, signed);
+    else if (total === 'payments') totals.totalPayments = add(totals.totalPayments, signed);
+    else totals.totalReversals = add(totals.totalReversals, signed);
     return { ...e, debit, credit, balance };
   });
   totals.closingBalance = balance;
@@ -155,9 +192,9 @@ export interface PeriodStatement {
   openingBalance: Paise;
   /** Debits in the period: udhaar given (and any opening balance recorded in the period). */
   totalDebits: Paise;
-  /** Payments received in the period. */
+  /** Payments received in the period, less payments undone and advances returned in it (so it can be negative). */
   totalPayments: Paise;
-  /** Corrections that reduced the balance (reversals) in the period. */
+  /** Corrections, returns and discounts in the period, less discounts undone. */
   totalAdjustments: Paise;
   closingBalance: Paise;
   /** Entries dated within the period, with running balances starting from the opening balance. */
@@ -179,9 +216,11 @@ export function buildPeriodStatement(entries: readonly LedgerEntry[], periodStar
   let totalPayments: Paise = 0;
   let totalAdjustments: Paise = 0;
   for (const r of within) {
-    if (r.kind === 'payment') totalPayments = add(totalPayments, r.amount);
-    else if (r.kind === 'reversal') totalAdjustments = add(totalAdjustments, r.amount);
-    else totalDebits = add(totalDebits, r.amount);
+    const { total, sign } = KIND_RULES[r.kind];
+    const signed = sign * r.amount;
+    if (total === 'payments') totalPayments = add(totalPayments, signed);
+    else if (total === 'adjustments') totalAdjustments = add(totalAdjustments, signed);
+    else totalDebits = add(totalDebits, signed);
   }
   const closingBalance = sub(sub(add(openingBalance, totalDebits), totalPayments), totalAdjustments);
   const last = within[within.length - 1];

@@ -4,7 +4,8 @@ import { idempotencyRecords, type TenantTx } from '@flowledger/database';
 import { canonicalJson, sha256 } from './crypto';
 import { AppError } from './errors';
 
-const TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/** Long enough that a phone which was offline for weeks can still safely resend. */
+const TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const KEY_RE = /^[A-Za-z0-9_\-:.]{8,128}$/;
 
 export function requireIdempotencyKey(header: string | undefined): string {
@@ -13,6 +14,15 @@ export function requireIdempotencyKey(header: string | undefined): string {
   }
   if (!KEY_RE.test(header)) throw new AppError('VALIDATION_FAILED', 400, 'Idempotency-Key must be 8–128 URL-safe characters');
   return header;
+}
+
+/** A replayed request answers 200 with `Idempotent-Replayed: true` instead of 201. */
+export function markReplay<T extends { replayed: boolean }>(
+  res: { status(code: number): { setHeader(name: string, value: string): unknown } },
+  { replayed, ...result }: T,
+): Omit<T, 'replayed'> {
+  if (replayed) res.status(200).setHeader('Idempotent-Replayed', 'true');
+  return result;
 }
 
 /**

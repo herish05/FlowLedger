@@ -16,7 +16,8 @@ import {
   paymentPromises,
   reevaluatePromises,
   reminderContext,
-  templateBody,
+  reminderTemplateKey,
+  reminderText,
   type DbHandle,
 } from '@flowledger/database';
 import {
@@ -27,8 +28,6 @@ import {
   localDateInZone,
   localMinutesInZone,
   previousMonth,
-  renderTemplate,
-  type ReminderRule,
 } from '@flowledger/domain';
 import type { MessagingProvider } from '@flowledger/messaging';
 
@@ -98,10 +97,6 @@ export interface ReminderJobData {
 
 export type Enqueue = (job: ReminderJobData, jobId: string) => Promise<void>;
 
-function templateKeyFor(rule: ReminderRule): 'reminder.before_due' | 'reminder.on_due' | 'reminder.overdue' {
-  return rule.offsetDays < 0 ? 'reminder.before_due' : rule.offsetDays === 0 ? 'reminder.on_due' : 'reminder.overdue';
-}
-
 function maskRecipient(r: string): string {
   if (r.includes('@')) {
     const [user, domain] = r.split('@') as [string, string];
@@ -124,9 +119,10 @@ const SKIP_REASONS: Record<string, string> = {
 /**
  * Find customers who should get a reminder now and enqueue one send per customer per day.
  * Respects business and customer schedules, quiet hours, consent, opt-out, pause, minimum gap
- * and the live balance.
+ * and the live balance. Customers on a channel that is not connected are left to the shop: they appear
+ * under "Send today" on the reminders page.
  */
-export async function scanReminders(db: DbHandle, now: Date, enqueue: Enqueue): Promise<{ queued: number; skippedQuietHours: number }> {
+export async function scanReminders(db: DbHandle, provider: Pick<MessagingProvider, 'supports'>, now: Date, enqueue: Enqueue): Promise<{ queued: number; skippedQuietHours: number }> {
   let queued = 0;
   let skippedQuietHours = 0;
   for (const active of await activeOrgs(db)) {
@@ -152,6 +148,7 @@ export async function scanReminders(db: DbHandle, now: Date, enqueue: Enqueue): 
         );
       const created: { job: ReminderJobData; jobId: string }[] = [];
       for (const c of candidates) {
+        if (!provider.supports(c.reminderChannel ?? org.reminderChannel)) continue;
         const { ctx, settings } = await reminderContext(tx, org, c, today);
         const decision = decideReminder(ctx, settings.rules);
         if (!decision.send || !settings.recipient) continue;
@@ -163,7 +160,7 @@ export async function scanReminders(db: DbHandle, now: Date, enqueue: Enqueue): 
             orgId: org.id,
             customerId: c.id,
             channel: settings.channel,
-            templateKey: templateKeyFor(decision.rule),
+            templateKey: reminderTemplateKey(decision.rule),
             ruleKey: decision.rule.key,
             dedupeKey,
             recipientMasked: maskRecipient(settings.recipient),
@@ -220,14 +217,7 @@ export async function sendReminder(db: DbHandle, provider: MessagingProvider, da
         .where(eq(notificationLogs.id, log.id));
       return { outcome: reason === 'no_balance' ? ('cancelled_paid' as const) : ('cancelled' as const) };
     }
-    const due = ctx.items.filter((i) => i.dueDate).sort((a, b) => (a.dueDate! < b.dueDate! ? -1 : 1))[0];
-    const body = renderTemplate(templateBody(templateKeyFor(decision.rule), c.preferredLanguage), {
-      customer: c.name,
-      shop: org.name,
-      amount: formatINR(decision.dueAmount),
-      dueDate: due?.dueDate ? formatLocalDate(due.dueDate) : '',
-      balance: formatINR(ctx.balance),
-    });
+    const body = reminderText(reminderTemplateKey(decision.rule), org, c, ctx, decision.dueAmount);
     await tx
       .update(notificationLogs)
       .set({ body, attempts: log.attempts + 1, provider: provider.name, channel: settings.channel, ruleKey: decision.rule.key })

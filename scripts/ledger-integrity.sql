@@ -107,4 +107,26 @@ union all
 -- 12. Credit notes never exceed their invoice.
 select 'credit_notes_exceed_invoice', s.id::text, sum(cn.total_paise) - s.total_paise
 from sales s join credit_notes cn on cn.sale_id = s.id
-group by s.id, s.total_paise having sum(cn.total_paise) > s.total_paise;
+group by s.id, s.total_paise having sum(cn.total_paise) > s.total_paise
+
+union all
+-- 13. An undone payment has exactly one reversal entry of the same amount, and settles nothing else.
+select 'payment_reversal_mismatch', p.id::text, p.amount_paise
+from payments p
+where (p.reversed_at is not null) <> exists (
+  select 1 from credit_transactions ct where ct.reverses_payment_id = p.id and ct.amount_paise = p.amount_paise and ct.customer_id = p.customer_id)
+union all
+select 'supplier_payment_reversal_mismatch', p.id::text, p.amount_paise
+from supplier_payments p
+where (p.reversed_at is not null) <> exists (
+  select 1 from purchases b where b.reverses_payment_id = p.id and b.amount_paise = p.amount_paise and b.supplier_id = p.supplier_id)
+union all
+-- 14. The discount account equals discounts still standing.
+select 'discount_mismatch', o.id::text,
+  coalesce((select sum(jl.debit_paise - jl.credit_paise) from journal_lines jl join financial_accounts fa on fa.id = jl.account_id
+            where fa.code = '5200' and jl.org_id = o.id), 0)
+  - coalesce((select sum(amount_paise) from payments where org_id = o.id and method = 'waiver' and reversed_at is null), 0)
+from organizations o
+where coalesce((select sum(jl.debit_paise - jl.credit_paise) from journal_lines jl join financial_accounts fa on fa.id = jl.account_id
+                where fa.code = '5200' and jl.org_id = o.id), 0)
+   <> coalesce((select sum(amount_paise) from payments where org_id = o.id and method = 'waiver' and reversed_at is null), 0);

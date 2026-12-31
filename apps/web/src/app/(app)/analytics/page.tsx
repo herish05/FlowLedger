@@ -7,6 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Info } from 'lucide-react';
 import type { BusinessAnalyticsDto } from '@flowledger/contracts';
 import { api, errorMessage } from '@/lib/api';
+import { serverText } from '@/lib/server-text';
 import { useOrg } from '@/lib/session';
 import { addDays, date, inr, monthStartOf } from '@/lib/utils';
 import { useListParams } from '@/lib/use-list-params';
@@ -169,12 +170,12 @@ function AnalyticsView() {
                     <dt>{t('Gross profit')}</dt>
                     <dd className={a.grossProfit.grossProfitPaise! < 0 ? 'num text-danger' : 'num text-positive'}>{inr(a.grossProfit.grossProfitPaise!)}</dd>
                   </div>
-                  <p className="text-xs text-muted">Margin {pctLabel(a.grossProfit.marginPct)}. Rent, salaries and other expenses are not deducted.</p>
+                  <p className="text-xs text-muted">{t('Margin {pct}. Rent, salaries and other expenses are not deducted.', { pct: pctLabel(a.grossProfit.marginPct) })}</p>
                 </dl>
               ) : (
                 <div className="rounded-lg bg-canvas p-3 text-sm">
                   <p className="font-medium">{t('Not available for this period')}</p>
-                  <p className="mt-1 text-muted">{a.grossProfit.reason}</p>
+                  <p className="mt-1 text-muted">{serverText(a.grossProfit.reason ?? '')}</p>
                   <Link href="/products" className="mt-2 inline-block text-sm font-medium text-navy-700 hover:underline">
                     {t('Add cost prices to products')}
                   </Link>
@@ -196,7 +197,7 @@ function AnalyticsView() {
                       <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-navy-50" aria-hidden>
                         <div className="h-full rounded-full bg-navy-600" style={{ width: `${Math.max(2, c.sharePct)}%` }} />
                       </div>
-                      <p className="mt-0.5 text-xs text-muted">{c.sharePct}% of the total</p>
+                      <p className="mt-0.5 text-xs text-muted">{t('{pct}% of the total', { pct: c.sharePct })}</p>
                     </li>
                   ))}
                 </ul>
@@ -212,7 +213,7 @@ function AnalyticsView() {
               <ul className="flex flex-col gap-2 p-4 text-xs text-muted">
                 {a.notes.map((n) => (
                   <li key={n} className="flex gap-2">
-                    <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden /> {n}
+                    <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden /> {serverText(n)}
                   </li>
                 ))}
               </ul>
@@ -226,7 +227,7 @@ function AnalyticsView() {
 
 export default function AnalyticsPage() {
   const { can } = useOrg();
-  if (!can('reports.read')) return <NoAccess what="analytics" />;
+  if (!can('reports.read')) return <NoAccess />;
   return (
     <Suspense>
       <AnalyticsView />

@@ -31,8 +31,21 @@ export interface DbHandle {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/**
+ * Limits so that one stuck query or a crashed request cannot hold connections (and customer row locks) for ever.
+ * Waiting for a free connection fails after 5 s with an error the apps show as "try again".
+ */
+const TIMEOUTS = {
+  connectionTimeoutMillis: 5_000,
+  statement_timeout: 20_000,
+  lock_timeout: 10_000,
+  idle_in_transaction_session_timeout: 30_000,
+} satisfies PoolConfig;
+
 export function createDb(connectionString: string, config: Omit<PoolConfig, 'connectionString'> = {}): DbHandle {
-  const pool = new Pool({ connectionString, max: 10, ...config });
+  const pool = new Pool({ connectionString, max: 10, ...TIMEOUTS, ...config });
+  // A dropped idle connection (database restart) must not crash the process; the pool opens a new one.
+  pool.on('error', () => undefined);
   const db = drizzle(pool, { schema });
 
   const tenant = <T>(ctx: TenantContext, fn: (tx: TenantTx) => Promise<T>): Promise<T> => {

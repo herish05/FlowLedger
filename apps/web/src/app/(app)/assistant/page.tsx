@@ -5,6 +5,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { Bot, Calculator, ChevronDown, Info, Lock, Send, Sparkles } from 'lucide-react';
 import type { AssistantAnswerDto, BusinessSummaryDto } from '@flowledger/contracts';
 import { api, errorMessage } from '@/lib/api';
+import { serverText } from '@/lib/server-text';
 import { useOrg } from '@/lib/session';
 import { cn, date } from '@/lib/utils';
 import { Badge } from '@/components/status';
@@ -35,7 +36,7 @@ const TOOL_LABELS: Record<string, string> = {
 
 export default function AssistantPage() {
   const { can } = useOrg();
-  if (!can('reports.read')) return <NoAccess what="the assistant" />;
+  if (!can('reports.read')) return <NoAccess />;
   return <Assistant />;
 }
 
@@ -98,7 +99,7 @@ function Assistant() {
               {suggestions.data.suggestions.map((s) => (
                 <button key={s} type="button" onClick={() => submit(s)} disabled={ask.isPending}
                   className="shrink-0 rounded-full border border-line px-3 py-1.5 text-sm whitespace-nowrap text-ink hover:bg-navy-50 disabled:opacity-50">
-                  {s}
+                  {serverText(s)}
                 </button>
               ))}
             </div>
@@ -110,7 +111,7 @@ function Assistant() {
               rows={1}
               maxLength={500}
               className="min-h-11 flex-1 resize-none py-2.5"
-              placeholder="e.g. How much does Rahul owe?"
+              placeholder={t('e.g. How much does Rahul owe?')}
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               onKeyDown={(e) => {
@@ -152,7 +153,7 @@ function TurnView({ turn }: { turn: Turn }) {
           {a.facts.length || a.toolsUsed.length ? (
             <div className="mt-3 border-t border-line pt-2">
               <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="inline-flex items-center gap-1 text-xs font-medium text-navy-700">
-                How this was calculated <ChevronDown className={cn('size-3.5 transition-transform', open && 'rotate-180')} aria-hidden />
+                {t('How this was calculated')} <ChevronDown className={cn('size-3.5 transition-transform', open && 'rotate-180')} aria-hidden />
               </button>
               {open ? (
                 <div className="mt-2 space-y-2 text-xs">
@@ -168,7 +169,7 @@ function TurnView({ turn }: { turn: Turn }) {
                   ) : null}
                   {a.toolsUsed.length ? (
                     <p className="text-muted">
-                      Looked at: {a.toolsUsed.map((t) => {
+                      {t('Looked at:')} {a.toolsUsed.map((t) => {
                         const args = Object.entries(t.input).map(([k, v]) => `${k} ${String(v)}`).join(', ');
                         return `${tx(TOOL_LABELS[t.name] ?? t.name)}${args ? ` (${args})` : ''}`;
                       }).join('; ')}

@@ -1,4 +1,5 @@
 /** API response shapes. All money fields are integer paise; all *Date fields are business-local YYYY-MM-DD. */
+import type { LedgerEntryKind } from '@flowledger/domain';
 import type { Permission, Role } from './permissions';
 
 export interface Paginated<T> {
@@ -82,6 +83,8 @@ export interface OrgSettings {
   requireMfa: boolean;
   /** Customers enter this code in their portal to share their TrustScore with this shop. */
   trustShareCode: string | null;
+  /** What FlowLedger can really send by itself. The shop sends everything else from its own phone. */
+  messageChannels: ('sms' | 'whatsapp' | 'email')[];
 }
 
 export interface InvoiceSettingsDto {
@@ -157,7 +160,7 @@ export interface CustomerDetail extends CustomerSummary {
 
 export interface StatementRowDto {
   id: string;
-  kind: 'opening_balance' | 'udhaar' | 'reversal' | 'payment';
+  kind: LedgerEntryKind;
   date: string;
   createdAt: string;
   reference: string;
@@ -167,6 +170,9 @@ export interface StatementRowDto {
   balancePaise: number;
   reversed: boolean;
   ackStatus: string | null;
+  /** `payment` lines open with the payments API; `entry` lines are udhaar, corrections and money given back. */
+  source: 'entry' | 'payment';
+  method: string | null;
 }
 
 export interface StatementResponse {
@@ -230,7 +236,7 @@ export interface UdhaarItemDto {
 export interface UdhaarDto {
   id: string;
   reference: string;
-  kind: 'opening_balance' | 'udhaar' | 'reversal';
+  kind: 'opening_balance' | 'udhaar' | 'reversal' | 'payment_reversal' | 'refund';
   customerId: string;
   customerName: string;
   amountPaise: number;
@@ -283,10 +289,22 @@ export interface PaymentDto {
   allocations: PaymentAllocationDto[];
   recordedBy: string;
   createdAt: string;
+  /** Set when the payment (or discount) was undone. It stays visible, but counts for nothing. */
+  reversal: { reference: string; reason: string; at: string } | null;
 }
 
 export interface CreatePaymentResponse {
   payment: PaymentDto;
+  /** The discount given together with this payment, if any. */
+  discount: PaymentDto | null;
+  balanceAfterPaise: number;
+}
+
+export interface CorrectionResponse {
+  reference: string;
+  /** The new ledger entry. */
+  entryId: string;
+  customerId: string;
   balanceAfterPaise: number;
 }
 
@@ -379,7 +397,7 @@ export interface DashboardResponse {
   topOutstanding: { customerId: string; name: string; balancePaise: number; overduePaise: number }[];
   recentActivity: {
     id: string;
-    type: 'udhaar' | 'payment' | 'reversal';
+    type: 'udhaar' | 'payment' | 'reversal' | 'payment_reversal' | 'refund' | 'discount';
     reference: string;
     customerId: string;
     customerName: string;
@@ -415,6 +433,8 @@ export interface NotificationLogDto {
   customerId: string | null;
   customerName: string | null;
   recipientMasked: string | null;
+  /** The shopkeeper opened it in their own WhatsApp. FlowLedger cannot know whether they pressed send. */
+  sentByShop: boolean;
   attempts: number;
   deliveredAt: string | null;
   body: string;
@@ -473,7 +493,7 @@ export interface SupplierDetail extends SupplierSummary {
 
 export interface SupplierStatementRow {
   id: string;
-  kind: 'bill' | 'reversal' | 'payment';
+  kind: 'bill' | 'reversal' | 'payment' | 'payment_reversal';
   date: string;
   createdAt: string;
   reference: string;
@@ -529,6 +549,7 @@ export interface SupplierPaymentDto {
   }[];
   recordedBy: string;
   createdAt: string;
+  reversal: { reference: string; reason: string; at: string } | null;
 }
 
 export interface PayablesSummary {
@@ -632,6 +653,17 @@ export interface CashForecastResponse {
 
 // ---------- Shopkeeper feature pack ----------
 
+/** A reminder the shop sends itself, because its channel is not connected for automatic sending. */
+export interface ReminderToSendDto {
+  customerId: string;
+  customerName: string;
+  phone: string;
+  dueAmountPaise: number;
+  /** The day the reminder became due (it stays listed for a week). */
+  since: string;
+  message: string;
+}
+
 export interface UpcomingReminderDto {
   customerId: string;
   customerName: string;
@@ -644,7 +676,7 @@ export interface UpcomingReminderDto {
 
 export interface StatementRowSnapshot {
   id: string;
-  kind: 'opening_balance' | 'udhaar' | 'reversal' | 'payment';
+  kind: LedgerEntryKind;
   date: string;
   reference: string;
   description: string;
@@ -1033,7 +1065,7 @@ export interface PortalLedgerDto {
   account: PortalAccountSummary;
   rows: StatementRowDto[];
   entries: PortalEntryDto[];
-  payments: { id: string; reference: string; date: string; method: string; amountPaise: number }[];
+  payments: { id: string; reference: string; date: string; method: string; amountPaise: number; reversed: boolean }[];
   contact: { email: string | null; address: string | null };
   /** Pay with any UPI app. The shop confirms receipt; nothing is marked paid automatically. */
   payOptions: { upiLink: string; qrSvgDataUrl: string; amountPaise: number; note: string } | null;

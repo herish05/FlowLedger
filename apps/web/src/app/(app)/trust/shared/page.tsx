@@ -34,7 +34,7 @@ function SharedInner() {
     enabled: allowed && !!open,
     retry: false,
   });
-  if (!allowed) return <NoAccess what="profiles customers shared with you" />;
+  if (!allowed) return <NoAccess />;
   const close = () => router.replace('/trust/shared');
   return (
     <div>
@@ -49,8 +49,8 @@ function SharedInner() {
               <li key={s.shareId}>
                 <button className="flex w-full items-center justify-between gap-3 px-5 py-3 text-left hover:bg-navy-50/40" onClick={() => router.replace(`/trust/shared?open=${s.shareId}`)}>
                   <span>
-                    <span className="block font-medium">Customer {s.phone ?? ''}</span>
-                    <span className="block text-sm text-muted">Shared {dateTime(s.sharedAt)} · available until {dateTime(s.expiresAt)}</span>
+                    <span className="block font-medium">{t('Customer')} {s.phone ?? ''}</span>
+                    <span className="block text-sm text-muted">{t('Shared {when} · available until {until}', { when: dateTime(s.sharedAt), until: dateTime(s.expiresAt) })}</span>
                   </span>
                   <span className="text-sm font-medium text-navy-700">{t('View')}</span>
                 </button>

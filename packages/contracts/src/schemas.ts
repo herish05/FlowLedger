@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { isLocalDate, MAX_ENTRY_PAISE } from '@flowledger/domain';
+import { GST_RATES_BP, isLocalDate, MAX_ENTRY_PAISE } from '@flowledger/domain';
 
 // ---------- Primitives ----------
 
@@ -164,6 +164,8 @@ export const createCustomerSchema = z.object({
   contactConsent: z.boolean().default(false),
   openingBalancePaise: nonNegativePaise.default(0),
   openingBalanceDate: localDate.optional(),
+  /** When the old balance should be paid. Without it (or payment terms) it is never overdue. */
+  openingBalanceDueDate: localDate.optional(),
 });
 export type CreateCustomerInput = z.input<typeof createCustomerSchema>;
 
@@ -268,11 +270,48 @@ export const createPaymentSchema = z.object({
     .array(z.object({ creditTransactionId: uuid, amountPaise: paiseAmount }))
     .max(200)
     .optional(),
+  /** Settle for less: this much of the balance is given up together with the payment. Needs `payments.waive`. */
+  discountPaise: paiseAmount.optional(),
 });
 export type CreatePaymentInput = z.input<typeof createPaymentSchema>;
 
+/** Undo a wrong payment, a refund or a discount. The reason is kept in the history. */
+export const undoPaymentSchema = z.object({
+  reason: z.string().trim().min(3, 'Give a reason').max(500),
+  /**
+   * `mistake`: it never happened, so it is taken back on its own date and every month stays true.
+   * `returned`: the money really came and went back (bounced cheque), so it goes back today.
+   */
+  cause: z.enum(['mistake', 'returned']).default('mistake'),
+});
+export type UndoPaymentInput = z.input<typeof undoPaymentSchema>;
+
+/** Give back advance money the shop holds for a customer. */
+export const refundAdvanceSchema = z.object({
+  customerId: uuid,
+  amountPaise: paiseAmount,
+  method: z.enum(PAYMENT_METHODS),
+  refundDate: localDate.optional(),
+  externalReference: optionalText(80),
+  notes: optionalText(500),
+});
+export type RefundAdvanceInput = z.input<typeof refundAdvanceSchema>;
+
+/** Give up part of what a customer owes (settlement discount, bad debt). */
+export const discountSchema = z.object({
+  customerId: uuid,
+  amountPaise: paiseAmount,
+  /** Settle this entry; oldest first when omitted. */
+  creditTransactionId: uuid.optional(),
+  discountDate: localDate.optional(),
+  reason: z.string().trim().min(3, 'Give a reason').max(300),
+});
+export type DiscountInput = z.input<typeof discountSchema>;
+
 export const listPaymentsQuery = paginationQuery.extend({
   customerId: uuid.optional(),
+  /** The list is money received. `true` adds discounts and returned goods, which also settle udhaar. */
+  includeAdjustments: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   method: z.enum(PAYMENT_METHODS).optional(),
 });
 
@@ -594,14 +633,14 @@ export const voiceConfirmSchema = z.object({
 
 // ---------- Products, sales and invoices (Phase 4B) ----------
 
-export const GST_RATES_BP = [0, 25, 300, 500, 1200, 1800, 2800] as const;
+export { GST_RATES_BP };
 export const SALE_PAYMENT_MODES = ['cash', 'upi', 'bank_transfer', 'card', 'credit'] as const;
 export const CREDIT_NOTE_SETTLEMENTS = ['adjust_balance', 'cash', 'upi', 'bank_transfer', 'card'] as const;
 
 const gstRateBp = z
   .number()
   .int()
-  .refine((v) => (GST_RATES_BP as readonly number[]).includes(v), 'GST rate must be 0, 0.25, 3, 5, 12, 18 or 28%');
+  .refine((v) => (GST_RATES_BP as readonly number[]).includes(v), 'GST rate must be 0, 0.25, 3, 5, 12, 18, 28 or 40%');
 const hsnCode = z
   .string()
   .trim()

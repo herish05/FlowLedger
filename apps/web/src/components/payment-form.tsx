@@ -7,7 +7,8 @@ import { CheckCircle2, Info } from 'lucide-react';
 import { PAYMENT_METHODS, type CreatePaymentResponse, type Paginated, type UdhaarDto } from '@flowledger/contracts';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import { useOrg } from '@/lib/session';
-import { cn, date, inr, METHOD_LABELS, newIdempotencyKey, paiseToInput, rupeesToPaise } from '@/lib/utils';
+import { useSubmitKey } from '@/lib/submit-key';
+import { cn, date, inr, METHOD_LABELS, paiseToInput, rupeesToPaise } from '@/lib/utils';
 import { Button } from './ui/button';
 import { Field, Input, Select, Textarea } from './ui/input';
 import { CustomerPicker, usePickedCustomer, type PickedCustomer } from './customer-picker';
@@ -19,18 +20,19 @@ interface Values {
   paymentDate: string;
   externalReference: string;
   notes: string;
+  discount: string;
 }
 
 export function PaymentForm({ initialCustomerId, onDone }: { initialCustomerId?: string | null; onDone?: () => void }) {
-  const { path, today } = useOrg();
+  const { path, today, can } = useOrg();
   const qc = useQueryClient();
   const [customer, setCustomer] = React.useState<PickedCustomer | null>(null);
   const [customerError, setCustomerError] = React.useState<string | null>(null);
   const [manual, setManual] = React.useState(false);
   const [alloc, setAlloc] = React.useState<Record<string, string>>({});
   const [result, setResult] = React.useState<CreatePaymentResponse | null>(null);
-  // One key per logical submission: a double-click or network retry reuses it, so the server records the payment once.
-  const idemKey = React.useRef<string>(newIdempotencyKey());
+  const submitKey = useSubmitKey();
+  const [settle, setSettle] = React.useState(false);
   const prefill = usePickedCustomer(initialCustomerId);
 
   React.useEffect(() => {
@@ -42,10 +44,11 @@ export function PaymentForm({ initialCustomerId, onDone }: { initialCustomerId?:
   }, [prefill.data]);
 
   const form = useForm<Values>({
-    defaultValues: { amount: '', method: 'cash', paymentDate: '', externalReference: '', notes: '' },
+    defaultValues: { amount: '', method: 'cash', paymentDate: '', externalReference: '', notes: '', discount: '' },
   });
   const amountPaise = rupeesToPaise(form.watch('amount'));
   const method = form.watch('method');
+  const discountPaise = settle ? rupeesToPaise(form.watch('discount')) : null;
 
   const open = useQuery({
     queryKey: ['udhaar', 'open', customer?.id],
@@ -56,10 +59,10 @@ export function PaymentForm({ initialCustomerId, onDone }: { initialCustomerId?:
 
   const submit = useMutation({
     mutationFn: (body: object) =>
-      api<CreatePaymentResponse>(path('payments'), { method: 'POST', body, headers: { 'Idempotency-Key': idemKey.current } }),
+      api<CreatePaymentResponse>(path('payments'), { method: 'POST', body, headers: submitKey.headers() }),
     onSuccess: (res) => {
       setResult(res);
-      idemKey.current = newIdempotencyKey();
+      submitKey.renew();
       for (const k of [['payments'], ['udhaar'], ['customers'], ['customer', res.payment.customerId], ['dashboard'], ['promises']]) {
         qc.invalidateQueries({ queryKey: k });
       }
@@ -76,6 +79,10 @@ export function PaymentForm({ initialCustomerId, onDone }: { initialCustomerId?:
     }
     if (!amountPaise) {
       form.setError('amount', { message: t('Enter an amount like 500 or 500.50') });
+      ok = false;
+    }
+    if (settle && v.discount.trim() && !discountPaise) {
+      form.setError('discount', { message: t('Enter a valid amount') });
       ok = false;
     }
     let allocations: { creditTransactionId: string; amountPaise: number }[] | undefined;
@@ -108,12 +115,11 @@ export function PaymentForm({ initialCustomerId, onDone }: { initialCustomerId?:
         externalReference: v.externalReference.trim() || undefined,
         notes: v.notes.trim() || undefined,
         allocations,
+        discountPaise: discountPaise || undefined,
       });
     } catch (e) {
       if (e instanceof ApiError) {
         for (const [k, m] of Object.entries(e.fieldErrors)) form.setError(k as keyof Values, { message: m });
-        // A validation error means the request was rejected; a new attempt with changed data needs a new key.
-        if (e.status === 400 || e.status === 422 || e.code === 'IDEMPOTENCY_KEY_REUSED' || e.status === 409) idemKey.current = newIdempotencyKey();
       }
       form.setError('root', { message: errorMessage(e) });
     }
@@ -131,6 +137,7 @@ export function PaymentForm({ initialCustomerId, onDone }: { initialCustomerId?:
         <p className="mt-1 text-sm text-muted">
           {p.customerName} · {tx(METHOD_LABELS[p.method])} · {p.reference}
         </p>
+        {result.discount ? <p className="num mt-1 text-sm text-muted">{t('Discount of {amount} given', { amount: inr(result.discount.amountPaise) })}</p> : null}
         <p className="num mt-3 rounded-lg bg-navy-50 px-3 py-2 text-sm">
           {result.balanceAfterPaise > 0 ? (
             <>{t('Remaining balance:')} <strong>{inr(result.balanceAfterPaise)}</strong></>
@@ -144,7 +151,7 @@ export function PaymentForm({ initialCustomerId, onDone }: { initialCustomerId?:
           <ul className="mt-3 w-full divide-y divide-line rounded-lg border border-line text-left text-sm">
             {p.allocations.map((a) => (
               <li key={a.id} className="flex justify-between px-3 py-2">
-                <span>Applied to {a.creditReference}</span>
+                <span>{t('Applied to {ref}', { ref: a.creditReference })}</span>
                 <span className="num">{inr(a.amountPaise)}</span>
               </li>
             ))}
@@ -159,6 +166,7 @@ export function PaymentForm({ initialCustomerId, onDone }: { initialCustomerId?:
               form.reset();
               setAlloc({});
               setManual(false);
+              setSettle(false);
             }}
           >
             {t('Record another payment')}
@@ -184,6 +192,7 @@ export function PaymentForm({ initialCustomerId, onDone }: { initialCustomerId?:
           onChange={(c) => {
             setCustomer(c);
             setAlloc({});
+            setSettle(false);
           }}
           invalid={!!customerError}
           autoFocus={!initialCustomerId}
@@ -206,8 +215,8 @@ export function PaymentForm({ initialCustomerId, onDone }: { initialCustomerId?:
       </Field>
       {customer && balance !== null ? (
         <div className="num -mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">
-          <span>Current balance {inr(balance)}</span>
-          {amountPaise ? <span>After this payment {inr(balance - amountPaise)}</span> : null}
+          <span>{t('Current balance {amount}', { amount: inr(balance) })}</span>
+          {amountPaise ? <span>{t('After this {amount}', { amount: inr(balance - amountPaise - (discountPaise ?? 0)) })}</span> : null}
           {balance > 0 ? (
             <button type="button" className="font-medium text-navy-700 hover:underline" onClick={() => form.setValue('amount', paiseToInput(balance))}>
               {t('Pay full balance')}
@@ -220,6 +229,25 @@ export function PaymentForm({ initialCustomerId, onDone }: { initialCustomerId?:
           <Info className="mt-0.5 size-4 shrink-0" aria-hidden />
           {balance > 0 ? t('{amount} more than the balance', { amount: inr(amountPaise - balance) }) : t('There is no balance due')} — {t('the extra is kept as an advance and applied to future udhaar automatically.')}
         </p>
+      ) : null}
+
+      {can('payments.waive') && balance !== null && amountPaise && amountPaise < balance ? (
+        settle ? (
+          <Field id="pay-discount" label={t('Discount on the rest')} hint={t('This part will not be collected. It is shown separately from money received.')} error={errors.discount?.message}>
+            <Input id="pay-discount" inputMode="decimal" autoComplete="off" placeholder="₹" className="num" aria-invalid={!!errors.discount} {...form.register('discount')} />
+          </Field>
+        ) : (
+          <button
+            type="button"
+            className="-mt-2 inline-flex min-h-11 items-center self-start text-sm font-medium text-navy-700 hover:underline"
+            onClick={() => {
+              form.setValue('discount', paiseToInput(balance - amountPaise));
+              setSettle(true);
+            }}
+          >
+            {t('Settle now and give the remaining {amount} as discount', { amount: inr(balance - amountPaise) })}
+          </button>
+        )
       ) : null}
 
       <div className="grid gap-4 sm:grid-cols-2">
@@ -256,7 +284,7 @@ export function PaymentForm({ initialCustomerId, onDone }: { initialCustomerId?:
           <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm">
             <input type="checkbox" className="size-5 accent-navy-900" checked={manual} onChange={(e) => setManual(e.target.checked)} />
             {t('Choose which entries this pays')}
-            <span className="text-muted">(otherwise oldest due first)</span>
+            <span className="text-muted">{t('(otherwise oldest due first)')}</span>
           </label>
           {manual ? (
             <div className="mt-2 rounded-xl border border-line">
@@ -268,7 +296,7 @@ export function PaymentForm({ initialCustomerId, onDone }: { initialCustomerId?:
                     <div className="min-w-0 text-sm">
                       <p className="truncate font-medium">{e.description}</p>
                       <p className="num text-xs text-muted">
-                        {e.reference} · {date(e.transactionDate)} · open {inr(e.openPaise)}
+                        {e.reference} · {date(e.transactionDate)} · {t('{amount} left', { amount: inr(e.openPaise) })}
                       </p>
                     </div>
                     <Input
@@ -292,7 +320,7 @@ export function PaymentForm({ initialCustomerId, onDone }: { initialCustomerId?:
           {errors.root.message}
         </p>
       ) : null}
-      <Button type="submit" variant="positive" size="lg" loading={submit.isPending}>
+      <Button type="submit" variant="positive" size="lg" loading={submit.isPending || (prefill.isLoading && !customer)}>
         {amountPaise ? `${t('Record payment')} · ${inr(amountPaise)}` : t('Record payment')}
       </Button>
       <p className="text-center text-xs text-muted">{t('Record a payment only after you have received the money.')}</p>

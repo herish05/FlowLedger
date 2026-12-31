@@ -5,6 +5,7 @@ import {
   createSupplierPaymentSchema,
   listBillsQuery,
   listSupplierPaymentsQuery,
+  undoPaymentSchema,
   type BillDto,
   type Paginated,
   type PayablesSummary,
@@ -31,7 +32,7 @@ import {
 import type { z } from 'zod';
 import { AuditService } from '../../common/audit';
 import { DbService } from '../../common/db';
-import { invalidState, notFound } from '../../common/errors';
+import { AppError, invalidState, notFound } from '../../common/errors';
 import { IdempotencyService } from '../../common/idempotency';
 import { JournalService, ReferenceService } from '../../common/journal';
 import type { OrgContext } from '../../common/request-context';
@@ -68,6 +69,12 @@ export class PayablesService {
     return localDateInZone(new Date(), ctx.timezone);
   }
 
+  private businessDate(ctx: OrgContext, given: string | undefined): string {
+    const today = this.today(ctx);
+    if (given && given > today) throw new AppError('VALIDATION_FAILED', 422, 'The date cannot be in the future');
+    return given ?? today;
+  }
+
   async lockSupplier(tx: TenantTx, orgId: string, supplierId: string): Promise<SupplierRow> {
     const [s] = await tx
       .select()
@@ -80,10 +87,17 @@ export class PayablesService {
 
   // ------------------------------------------------------------------ Bills
 
-  createBill(ctx: OrgContext, input: z.output<typeof createBillSchema>): Promise<BillDto> {
-    return this.db.tx(ctx, async (tx) => {
+  async createBill(ctx: OrgContext, input: z.output<typeof createBillSchema>, key: string): Promise<{ bill: BillDto; replayed: boolean }> {
+    const { body, replayed } = await this.db.tx(ctx, (tx) =>
+      this.idempotency.run(tx, ctx.orgId, 'bills.create', key, input, () => this.createBillInTx(tx, ctx, input)),
+    );
+    return { bill: body, replayed };
+  }
+
+  private async createBillInTx(tx: TenantTx, ctx: OrgContext, input: z.output<typeof createBillSchema>): Promise<BillDto> {
+    {
       const supplier = await this.lockSupplier(tx, ctx.orgId, input.supplierId);
-      const billDate = input.billDate ?? this.today(ctx);
+      const billDate = this.businessDate(ctx, input.billDate);
       const dueDate = input.dueDate ?? (supplier.paymentTermsDays != null ? addDays(billDate, supplier.paymentTermsDays) : null);
       const reference = await this.refs.next(tx, ctx.orgId, 'BIL', billDate);
       const [bill] = await tx
@@ -143,7 +157,7 @@ export class PayablesService {
       });
       const [dto] = await loadBillDtos(tx, ctx.orgId, eq(purchases.id, bill.id));
       return dto!;
-    });
+    }
   }
 
   /** Reverse a bill: void its allocations (money returns to the payments' unapplied pool), post an equal opposite entry. */
@@ -157,7 +171,7 @@ export class PayablesService {
       const supplier = await this.lockSupplier(tx, ctx.orgId, peek.supplierId);
       const [bill] = await tx.select().from(purchases).where(eq(purchases.id, id));
       if (!bill) throw notFound('Bill');
-      if (bill.kind === 'reversal') throw invalidState('A reversal cannot itself be reversed');
+      if (bill.kind !== 'bill') throw invalidState('A reversal cannot itself be reversed');
       if (bill.status === 'reversed') throw invalidState('This bill has already been reversed');
 
       const active = await tx
@@ -176,8 +190,8 @@ export class PayablesService {
       }
       await tx.update(purchases).set({ status: 'reversed' }).where(eq(purchases.id, bill.id));
 
-      const today = this.today(ctx);
-      const date = today < bill.billDate ? bill.billDate : today;
+      // Taken back on its own date, so the month it was wrongly in stays true.
+      const date = bill.billDate;
       const reference = await this.refs.next(tx, ctx.orgId, 'BRV', date);
       const [rev] = await tx
         .insert(purchases)
@@ -244,7 +258,7 @@ export class PayablesService {
         .select({ n: sql<number>`count(*)::int` })
         .from(purchases)
         .innerJoin(suppliers, eq(suppliers.id, purchases.supplierId))
-        .where(and(eq(purchases.orgId, ctx.orgId), where));
+        .where(and(eq(purchases.orgId, ctx.orgId), sql`${purchases.kind} <> 'payment_reversal'`, where));
       const items = await loadBillDtos(tx, ctx.orgId, where, { limit: q.pageSize, offset: (q.page - 1) * q.pageSize });
       return { items, page: q.page, pageSize: q.pageSize, total: count?.n ?? 0 };
     });
@@ -281,7 +295,7 @@ export class PayablesService {
           input.allocations.map((a) => ({ itemId: a.purchaseId, amount: a.amountPaise })),
         )
       : allocateFifo(items, input.amountPaise);
-    const paymentDate = input.paymentDate ?? this.today(ctx);
+    const paymentDate = this.businessDate(ctx, input.paymentDate);
     const reference = await this.refs.next(tx, ctx.orgId, 'SPY', paymentDate);
     const [payment] = await tx
       .insert(supplierPayments)
@@ -326,6 +340,71 @@ export class PayablesService {
     });
     const [dto] = await loadSupplierPaymentDtos(tx, ctx.orgId, eq(supplierPayments.id, payment.id));
     return { payment: dto!, balanceAfterPaise: await supplierBalance(tx, ctx.orgId, supplier.id) };
+  }
+
+  /** Undo a payment to a supplier: the bills it settled open again and the money is back in cash or bank. */
+  async undoPayment(ctx: OrgContext, id: string, input: z.output<typeof undoPaymentSchema>, key: string) {
+    const { body, replayed } = await this.db.tx(ctx, (tx) =>
+      this.idempotency.run(tx, ctx.orgId, `supplier_payments.undo:${id}`, key, input, async () => {
+        const mine = and(eq(supplierPayments.orgId, ctx.orgId), eq(supplierPayments.id, id));
+        const [peek] = await tx.select({ supplierId: supplierPayments.supplierId }).from(supplierPayments).where(mine);
+        if (!peek) throw notFound('Supplier payment');
+        const supplier = await this.lockSupplier(tx, ctx.orgId, peek.supplierId);
+        const [row] = await tx.select().from(supplierPayments).where(mine);
+        const payment = row!;
+        if (payment.reversedAt) throw invalidState('This has already been undone');
+        const now = new Date();
+        const date = input.cause === 'returned' ? this.today(ctx) : payment.paymentDate;
+        await tx
+          .update(supplierPaymentAllocations)
+          .set({ voidedAt: now, voidReason: `${payment.reference} undone: ${input.reason}`.slice(0, 500) })
+          .where(and(eq(supplierPaymentAllocations.paymentId, id), isNull(supplierPaymentAllocations.voidedAt)));
+        await tx
+          .update(supplierPayments)
+          .set({ reversedAt: now, reversedBy: ctx.userId, reversalReason: input.reason, unappliedPaise: 0 })
+          .where(mine);
+        const reference = await this.refs.next(tx, ctx.orgId, 'SRV', date);
+        const [entry] = await tx
+          .insert(purchases)
+          .values({
+            orgId: ctx.orgId,
+            supplierId: supplier.id,
+            reference,
+            kind: 'payment_reversal',
+            billDate: date,
+            amountPaise: payment.amountPaise,
+            description: `Payment ${payment.reference} undone: ${input.reason}`.slice(0, 200),
+            reversesPaymentId: id,
+            createdBy: ctx.userId,
+          })
+          .returning();
+        await this.insertAllocations(tx, ctx, id, [{ itemId: entry!.id, amount: payment.amountPaise }]);
+        const journalEntryId = await this.journal.postReversalOf(tx, payment.journalEntryId, {
+          orgId: ctx.orgId,
+          date,
+          description: `${reference} undoes ${payment.reference}`,
+          sourceType: 'supplier_payment',
+          sourceId: entry!.id,
+          userId: ctx.userId,
+        });
+        await tx.update(purchases).set({ journalEntryId }).where(eq(purchases.id, entry!.id));
+        await this.applyUnapplied(tx, ctx, supplier.id);
+        await this.audit.record(tx, {
+          orgId: ctx.orgId,
+          actorType: 'user',
+          actorUserId: ctx.userId,
+          action: 'payables.payment_reversed',
+          entityType: 'supplier_payment',
+          entityId: id,
+          summary: `Undid payment ${payment.reference} of ${formatINR(payment.amountPaise)} to ${supplier.name}`,
+          metadata: { reason: input.reason, cause: input.cause, reversalId: entry!.id },
+          ipHash: ctx.ipHash,
+        });
+        const [dto] = await loadSupplierPaymentDtos(tx, ctx.orgId, eq(supplierPayments.id, id));
+        return { payment: dto!, balanceAfterPaise: await supplierBalance(tx, ctx.orgId, supplier.id) };
+      }),
+    );
+    return { ...body, replayed };
   }
 
   private async insertAllocations(tx: TenantTx, ctx: OrgContext, paymentId: string, allocations: Allocation[]) {

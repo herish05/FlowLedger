@@ -1,7 +1,7 @@
 @import 'tailwindcss';
 
 @theme {
-  --font-sans: var(--font-inter), var(--font-deva), var(--font-guru), ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
+  --font-sans: var(--font-rupee), var(--font-inter), var(--font-deva), var(--font-guru), ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
 
   --color-navy-950: #060f26;
   --color-navy-900: #0b1b3f;
@@ -60,4 +60,12 @@
 }
 @utility animate-skeleton {
   animation: fl-pulse 1.6s ease-in-out infinite;
+}
+
+/* Arrow on drop-down lists. Kept here because the quotes in the SVG break as a utility class. */
+.select-arrow {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235b6475' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-position: right 12px center;
+  background-repeat: no-repeat;
+  background-size: 16px;
 }

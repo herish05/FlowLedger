@@ -4,7 +4,7 @@ import * as React from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, KeyRound, MessageCircleWarning, PenLine, ShieldCheck, UserCheck } from 'lucide-react';
+import { ArrowLeft, KeyRound, MessageCircleWarning, PenLine, ShieldCheck, Undo2, UserCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import {
   DISPUTE_REASONS,
@@ -15,6 +15,7 @@ import {
   type UdhaarDto,
 } from '@flowledger/contracts';
 import { api, errorMessage } from '@/lib/api';
+import { UndoDialog } from '@/components/corrections';
 import { useOrg } from '@/lib/session';
 import { date, dateTime, DISPUTE_REASON_LABELS, inr, METHOD_LABELS, rupeesToPaise } from '@/lib/utils';
 import { AckShare } from '@/components/ack-share';
@@ -25,17 +26,26 @@ import { ConfirmDialog, Dialog, DialogContent } from '@/components/ui/dialog';
 import { Field, Input, Select, Textarea } from '@/components/ui/input';
 import { Card, CardHeader, ErrorPanel, Skeleton } from '@/components/ui/misc';
 import { Attachments } from '@/components/attachments';
-import { t } from '@/lib/i18n/translate';
+import { l, t, tx } from '@/lib/i18n/translate';
+
+const KIND_LABELS: Record<UdhaarDto['kind'], string> = {
+  udhaar: l('Udhaar'),
+  opening_balance: l('Opening balance'),
+  reversal: l('Correction'),
+  payment_reversal: l('Payment undone'),
+  refund: l('Advance returned'),
+};
 
 export default function UdhaarDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const { path, can, today } = useOrg();
+  const { path, can, today, settings } = useOrg();
+  const [undoing, setUndoing] = React.useState(false);
   const q = useQuery({ queryKey: ['udhaar', id], queryFn: () => api<UdhaarDto>(path(`udhaar/${id}`)) });
   const e = q.data;
   const customer = usePickedCustomer(e?.customerId);
   const payments = useQuery({
     queryKey: ['payments', 'for-entry', e?.customerId],
-    queryFn: () => api<Paginated<PaymentDto>>(path('payments'), { query: { customerId: e!.customerId, pageSize: 100 } }),
+    queryFn: () => api<Paginated<PaymentDto>>(path('payments'), { query: { customerId: e!.customerId, includeAdjustments: true, pageSize: 100 } }),
     enabled: !!e && can('payments.read'),
   });
   const audit = useQuery({
@@ -49,7 +59,7 @@ export default function UdhaarDetailPage() {
 
   const allocations =
     payments.data?.items.flatMap((p) => p.allocations.filter((a) => a.creditTransactionId === e.id).map((a) => ({ ...a, payment: p }))) ?? [];
-  const isDebit = e.kind !== 'reversal';
+  const isDebit = e.kind === 'udhaar' || e.kind === 'opening_balance';
   const active = isDebit && e.status === 'posted';
   const methodLabel = ackMethodLabel(e.ackMethod);
 
@@ -64,7 +74,7 @@ export default function UdhaarDetailPage() {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <p className="text-sm text-muted">
-                  {e.kind === 'reversal' ? t('Correction') : e.kind === 'opening_balance' ? t('Opening balance') : t('Udhaar')} · {e.reference}
+                  {tx(KIND_LABELS[e.kind])} · {e.reference}
                 </p>
                 <p className={`num mt-1 text-4xl font-semibold tracking-tight ${e.status === 'reversed' ? 'text-muted line-through' : ''}`}>
                   {e.kind === 'reversal' ? '−' : ''}
@@ -90,7 +100,7 @@ export default function UdhaarDetailPage() {
             </dl>
             {e.status === 'reversed' && e.reversedById ? (
               <p className="mt-4 rounded-lg bg-navy-50 px-3 py-2 text-sm">
-                This entry was corrected and is kept for the record.{' '}
+                {t('This entry was corrected and is kept for the record.')}{' '}
                 <Link className="font-medium text-navy-700 hover:underline" href={`/udhaar/${e.reversedById}`}>
                   {t('View the correction')}
                 </Link>
@@ -98,9 +108,9 @@ export default function UdhaarDetailPage() {
             ) : null}
             {e.reversesId ? (
               <p className="mt-4 rounded-lg bg-navy-50 px-3 py-2 text-sm">
-                Reverses{' '}
+                {t('Reverses:')}{' '}
                 <Link className="font-medium text-navy-700 hover:underline" href={`/udhaar/${e.reversesId}`}>
-                  the original entry
+                  {t('the original entry')}
                 </Link>
                 .
               </p>
@@ -108,7 +118,7 @@ export default function UdhaarDetailPage() {
             {e.creditOverride ? (
               <div className="mt-4 rounded-lg border border-pending/25 bg-pending-soft px-3 py-2 text-sm text-pending">
                 <p className="font-medium">{t('Recorded over the credit limit')}</p>
-                <p>Reason: {e.creditOverride.reason}</p>
+                <p>{t('Reason: {reason}', { reason: e.creditOverride.reason })}</p>
               </div>
             ) : null}
           </Card>
@@ -141,8 +151,8 @@ export default function UdhaarDetailPage() {
                     <li key={a.id} className="flex items-center justify-between gap-3 px-5 py-3 text-sm">
                       <span>
                         <span className="font-medium">{a.payment.reference}</span>{' '}
-                        <span className="text-muted">· {METHOD_LABELS[a.payment.method]} · {date(a.payment.paymentDate)}</span>
-                        {a.voidedAt ? <span className="block text-xs text-muted">Released: {a.voidReason}</span> : null}
+                        <span className="text-muted">· {tx(METHOD_LABELS[a.payment.method])} · {date(a.payment.paymentDate)}</span>
+                        {a.voidedAt ? <span className="block text-xs text-muted">{t('Released: {reason}', { reason: a.voidReason ?? '' })}</span> : null}
                       </span>
                       <span className={`num ${a.voidedAt ? 'text-muted line-through' : 'font-medium'}`}>{inr(a.amountPaise)}</span>
                     </li>
@@ -189,7 +199,7 @@ export default function UdhaarDetailPage() {
               ) : null}
               {e.ackStatus === 'disputed' ? (
                 <p className="mt-2 text-sm text-muted">
-                  The customer disputed this entry.{' '}
+                  {t('The customer disputed this entry.')}{' '}
                   <Link href={`/disputes?customerId=${e.customerId}`} className="font-medium text-navy-700 hover:underline">
                     {t('Review the dispute')}
                   </Link>
@@ -197,7 +207,7 @@ export default function UdhaarDetailPage() {
               ) : null}
               {e.ackStatus === 'clarification_requested' ? (
                 <p className="mt-2 text-sm text-muted">
-                  The customer asked a question. It is not an acknowledgement.{' '}
+                  {t('The customer asked a question. It is not an acknowledgement.')}{' '}
                   <Link href={`/disputes?customerId=${e.customerId}`} className="font-medium text-navy-700 hover:underline">
                     {t('Answer the question')}
                   </Link>
@@ -206,10 +216,24 @@ export default function UdhaarDetailPage() {
               {active && (e.ackStatus === 'pending' || e.ackStatus === 'clarification_requested') ? (
                 <div className="mt-4 flex flex-col gap-2">
                   <AckShare entryId={e.id} customerPhone={customer.data?.phone ?? null} />
-                  {can('acknowledgements.send') ? <OtpAction entry={e} phone={customer.data?.phone ?? null} /> : null}
+                  {can('acknowledgements.send') && settings?.messageChannels.includes('sms') ? <OtpAction entry={e} phone={customer.data?.phone ?? null} /> : null}
                   {can('acknowledgements.staff_record') ? <StaffAckAction entry={e} /> : null}
                 </div>
               ) : null}
+            </Card>
+          ) : null}
+
+          {e.kind === 'refund' && e.status === 'posted' && can('payments.correct') ? (
+            <Card className="p-5">
+              <h2 className="font-semibold">{t('Something wrong?')}</h2>
+              <p className="mt-1 text-sm text-muted">{t('If this money was not really given back, undo it. The record stays in the history.')}</p>
+              <Button className="mt-4" variant="secondary" onClick={() => setUndoing(true)}>
+                <Undo2 /> {t('Undo')}
+              </Button>
+              <UndoDialog
+                target={undoing ? { kind: 'refund', id: e.id, reference: e.reference, amountPaise: e.amountPaise, party: e.customerName } : null}
+                onClose={() => setUndoing(false)}
+              />
             </Card>
           ) : null}
 
@@ -304,7 +328,7 @@ function OtpAction({ entry, phone }: { entry: UdhaarDto; phone: string | null })
                 verify.mutate();
               }}
             >
-              <p className="text-sm text-muted">Code sent to {sent.sentTo}. It expires in 10 minutes.</p>
+              <p className="text-sm text-muted">{t('Code sent to {to}. It expires in 10 minutes.', { to: sent.sentTo })}</p>
               <Field id="otp-code" label={t('Code from the customer')} error={error ?? undefined}>
                 <Input
                   id="otp-code"
@@ -358,7 +382,7 @@ function StaffAckAction({ entry }: { entry: UdhaarDto }) {
             }}
           >
             <Field id="staff-note" label={t('How did the customer confirm?')} error={error ?? undefined}>
-              <Textarea id="staff-note" placeholder="e.g. Checked the bill with me at the counter" value={note} onChange={(ev) => setNote(ev.target.value)} />
+              <Textarea id="staff-note" placeholder={t('e.g. Checked the bill with me at the counter')} value={note} onChange={(ev) => setNote(ev.target.value)} />
             </Field>
             <Button type="submit" loading={m.isPending}>{t('Save')}</Button>
           </form>
@@ -403,7 +427,7 @@ function CorrectAction({ entry }: { entry: UdhaarDto }) {
         <PenLine /> {t('Correct this entry')}
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent title={`Correct ${entry.reference}`} description={t('The original stays on record. A reversal cancels it, and you can add the right entry in its place.')}>
+        <DialogContent title={t('Correct {entry}', { entry: entry.reference })} description={t('The original stays on record. A reversal cancels it, and you can add the right entry in its place.')}>
           <form
             className="flex flex-col gap-4"
             onSubmit={(ev) => {
@@ -415,7 +439,7 @@ function CorrectAction({ entry }: { entry: UdhaarDto }) {
             }}
           >
             <Field id="corr-reason" label={t('What was wrong?')}>
-              <Textarea id="corr-reason" value={reason} onChange={(ev) => setReason(ev.target.value)} placeholder="e.g. Typed ₹9,000 instead of ₹900" />
+              <Textarea id="corr-reason" value={reason} onChange={(ev) => setReason(ev.target.value)} placeholder={t('e.g. Typed ₹9,000 instead of ₹900')} />
             </Field>
             <label className="flex min-h-11 items-center gap-3 text-sm">
               <input type="checkbox" className="size-5 accent-navy-900" checked={replace} onChange={(ev) => setReplace(ev.target.checked)} />
@@ -433,7 +457,7 @@ function CorrectAction({ entry }: { entry: UdhaarDto }) {
             ) : null}
             {entry.allocatedPaise > 0 ? (
               <p className="rounded-lg bg-info-soft px-3 py-2 text-sm text-info">
-                {inr(entry.allocatedPaise)} already paid against this entry will be moved to the customer’s other open entries (or kept as an advance).
+                {t('{amount} already paid against this entry will be moved to the customer’s other open entries (or kept as an advance).', { amount: inr(entry.allocatedPaise) })}
               </p>
             ) : null}
             {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}

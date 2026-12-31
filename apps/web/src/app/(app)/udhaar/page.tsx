@@ -119,7 +119,7 @@ function LedgerList() {
                     </td>
                     <td className="max-w-64 px-3 py-3">
                       <span className={e.status === 'reversed' ? 'text-muted line-through' : ''}>{e.description}</span>
-                      <span className="block text-xs text-subtle">{e.reference}{e.dueDate ? ` · due ${date(e.dueDate)}` : ''}</span>
+                      <span className="block text-xs text-subtle">{e.reference}{e.dueDate ? ` · ${t('due {date}', { date: date(e.dueDate) })}` : ''}</span>
                     </td>
                     <td className="num px-3 py-3 text-right font-medium">{e.kind === 'reversal' ? '−' : ''}{inr(e.amountPaise)}</td>
                     <td className="num px-3 py-3 text-right">{e.kind === 'reversal' ? '—' : inr(e.openPaise)}</td>

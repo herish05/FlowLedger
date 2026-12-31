@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import type { CollectionDraftDto } from '@flowledger/contracts';
 import { api, errorMessage } from '@/lib/api';
 import { useOrg } from '@/lib/session';
+import { whatsAppLink } from '@/lib/utils';
 import { Button } from './ui/button';
 import { Field, Select, Textarea } from './ui/input';
 import { l, t, tx } from '@/lib/i18n/translate';
@@ -19,9 +20,6 @@ const LANGS: { value: Language; label: string }[] = [
   { value: 'hi', label: 'हिन्दी (Hindi)' },
   { value: 'pa', label: 'ਪੰਜਾਬੀ (Punjabi)' },
 ];
-
-/** wa.me needs the number with country code and no "+". */
-const waLink = (phone: string, text: string) => `https://wa.me/${phone.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`;
 
 /**
  * A reminder draft built from the ledger. The shopkeeper reviews and edits it, then sends it themselves.
@@ -87,19 +85,19 @@ export function CollectionDraft({ customerId, phone, defaultLanguage }: { custom
             <Textarea id="draft-text" rows={6} value={text} onChange={(e) => setText(e.target.value)} />
           </Field>
           {draft.facts.length ? (
-            <p className="text-xs text-muted">Based on: {draft.facts.map((f) => `${f.label} ${f.value}`).join(' · ')}</p>
+            <p className="text-xs text-muted">{t('Based on')}: {draft.facts.map((f) => `${f.label} ${f.value}`).join(' · ')}</p>
           ) : null}
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="secondary" onClick={copy}><Copy /> {t('Copy')}</Button>
             {draft.canSend && phone ? (
               <Button asChild variant="positive">
-                <a href={waLink(phone, text)} target="_blank" rel="noopener noreferrer"><MessageCircle /> {t('Open in WhatsApp')}</a>
+                <a href={whatsAppLink(phone, text)} target="_blank" rel="noopener noreferrer"><MessageCircle /> {t('Open in WhatsApp')}</a>
               </Button>
             ) : null}
             <Button type="button" variant="ghost" onClick={() => make.mutate()} loading={make.isPending}><RefreshCw /> {t('Reset text')}</Button>
           </div>
           {!draft.canSend ? (
-            <p className="text-sm text-muted">Sending from here is off: {draft.cannotSendReason}. You can still copy the message.</p>
+            <p className="text-sm text-muted">{t('Sending from here is off')}: {tx(draft.cannotSendReason)}. {t('You can still copy the message.')}</p>
           ) : null}
         </>
       ) : make.isPending ? <p className="text-sm text-muted">{t('Preparing a draft…')}</p> : null}

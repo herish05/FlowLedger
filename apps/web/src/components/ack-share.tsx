@@ -53,11 +53,11 @@ export function AckShare({ entryId, customerPhone }: { entryId: string; customer
   return (
     <div className="rounded-xl border border-line p-3 text-left">
       <p className="text-sm font-medium">{t('Secure link ready')}</p>
-      <p className="mt-0.5 text-xs text-muted">Works once for a response · expires {dateTime(link.expiresAt)} · creating a new link disables this one</p>
+      <p className="mt-0.5 text-xs text-muted">{t('Works once for a response · expires {when} · creating a new link disables this one', { when: dateTime(link.expiresAt) })}</p>
       {showQr ? (
         <figure className="mt-3 flex flex-col items-center rounded-lg border border-line bg-white p-3">
           {/* eslint-disable-next-line @next/next/no-img-element -- inline SVG data URL from the API */}
-          <img src={link.qrSvgDataUrl} alt="QR code for the acknowledgement link" width={200} height={200} className="size-48" />
+          <img src={link.qrSvgDataUrl} alt={t('QR code for the acknowledgement link')} width={200} height={200} className="size-48" />
           <figcaption className="mt-2 text-center text-xs text-muted">{t('At the counter: the customer scans this with their phone camera, checks the entry and confirms it themselves.')}</figcaption>
         </figure>
       ) : null}
@@ -80,7 +80,7 @@ export function AckShare({ entryId, customerPhone }: { entryId: string; customer
             }
           }}
         >
-          {copied ? <Check /> : <Copy />} Copy link
+          {copied ? <Check /> : <Copy />} {t('Copy link')}
         </Button>
         {canNativeShare ? (
           <Button

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, eq, ilike, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, ilike, inArray, notInArray, or, sql, type SQL } from 'drizzle-orm';
 import {
   correctUdhaarSchema,
   createUdhaarSchema,
@@ -28,6 +28,7 @@ import type { z } from 'zod';
 import { AuditService } from '../../common/audit';
 import { DbService } from '../../common/db';
 import { AppError, invalidState, notFound } from '../../common/errors';
+import { IdempotencyService } from '../../common/idempotency';
 import type { OrgContext } from '../../common/request-context';
 import { LedgerService, type CustomerRow, type PostDebitInput } from './ledger.service';
 import { loadUdhaarDtos } from './udhaar.queries';
@@ -41,6 +42,7 @@ export class UdhaarService {
     private readonly db: DbService,
     private readonly ledger: LedgerService,
     private readonly audit: AuditService,
+    private readonly idempotency: IdempotencyService,
   ) {}
 
   private async policy(tx: TenantTx, orgId: string) {
@@ -84,8 +86,11 @@ export class UdhaarService {
     });
   }
 
-  create(ctx: OrgContext, input: CreateInput): Promise<CreateUdhaarResponse> {
-    return this.db.tx(ctx, (tx) => this.createInTx(tx, ctx, input));
+  async create(ctx: OrgContext, input: CreateInput, key: string): Promise<CreateUdhaarResponse & { replayed: boolean }> {
+    const { body, replayed } = await this.db.tx(ctx, (tx) =>
+      this.idempotency.run(tx, ctx.orgId, 'udhaar.create', key, input, () => this.createInTx(tx, ctx, input)),
+    );
+    return { ...body, replayed };
   }
 
   /**
@@ -129,8 +134,7 @@ export class UdhaarService {
         };
       }
 
-      const today = this.ledger.today(ctx);
-      const transactionDate = input.transactionDate ?? today;
+      const transactionDate = this.ledger.businessDate(ctx, input.transactionDate);
       const dueDate =
         input.dueDate ?? (customer.paymentTermsDays != null ? addDays(transactionDate, customer.paymentTermsDays) : null);
       const entry = await this.ledger.postDebit(tx, ctx, {
@@ -171,7 +175,11 @@ export class UdhaarService {
 
   async list(ctx: OrgContext, query: z.output<typeof listUdhaarQuery>): Promise<Paginated<UdhaarDto>> {
     return this.db.tx(ctx, async (tx) => {
-      const conds: (SQL | undefined)[] = [];
+      // Money given back and undone payments live in the customer's ledger, not in the udhaar list.
+      const conds: (SQL | undefined)[] = [
+        notInArray(creditTransactions.kind, ['payment_reversal', 'refund']),
+        sql`not exists (select 1 from credit_transactions o where o.id = "credit_transactions"."reverses_id" and o.kind = 'refund')`,
+      ];
       if (query.customerId) conds.push(eq(creditTransactions.customerId, query.customerId));
       if (query.ackStatus) conds.push(eq(creditTransactions.ackStatus, query.ackStatus));
       const allocatedSql = sql`coalesce((select sum(pa.amount_paise) from payment_allocations pa
@@ -235,6 +243,7 @@ export class UdhaarService {
     const [entry] = await tx.select().from(creditTransactions).where(eq(creditTransactions.id, id));
     if (!entry) throw notFound('Entry');
     if (entry.kind === 'reversal') throw invalidState('Reversal entries cannot be corrected');
+    if (entry.kind === 'refund' || entry.kind === 'payment_reversal') throw invalidState('Undo this from the customer\'s ledger instead');
     if (entry.status === 'reversed') throw invalidState('This entry has already been corrected');
 
     const { reversal } = await this.ledger.reverseEntry(tx, ctx, entry, input.reason);
@@ -243,7 +252,7 @@ export class UdhaarService {
     if (input.replacement) {
       const replacement = await this.ledger.postDebit(tx, ctx, {
         customerId: entry.customerId,
-        kind: 'udhaar',
+        kind: entry.kind,
         amount: input.replacement.amountPaise,
         transactionDate: entry.transactionDate,
         dueDate: input.replacement.dueDate ?? entry.dueDate,

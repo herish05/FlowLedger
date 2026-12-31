@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import {
   addMemberSchema,
@@ -16,7 +16,9 @@ import { AuditService } from '../../common/audit';
 import { DbService } from '../../common/db';
 import { AppError, forbidden, notFound } from '../../common/errors';
 import type { OrgContext } from '../../common/request-context';
+import type { MessagingProvider } from '@flowledger/messaging';
 import { AuthService } from '../auth/auth.service';
+import { MESSAGING_PROVIDER } from '../messaging/messaging.module';
 
 export const updateMemberSchema = z.object({
   role: addMemberSchema.shape.role.optional(),
@@ -29,6 +31,7 @@ export class OrgsService {
     private readonly db: DbService,
     private readonly audit: AuditService,
     private readonly auth: AuthService,
+    @Inject(MESSAGING_PROVIDER) private readonly messaging: MessagingProvider,
   ) {}
 
   settings(ctx: OrgContext): Promise<OrgSettings> {
@@ -53,6 +56,7 @@ export class OrgsService {
         reminderOffsets: o.reminderOffsets,
         reminderMinGapDays: o.reminderMinGapDays,
         reminderChannel: o.reminderChannel,
+        messageChannels: (['sms', 'whatsapp', 'email'] as const).filter((c) => this.messaging.supports(c)),
         monthlyStatementsEnabled: o.monthlyStatementsEnabled,
         portalEnabled: o.portalEnabled,
         upiVpa: o.upiVpa,

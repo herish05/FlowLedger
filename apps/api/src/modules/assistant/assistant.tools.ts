@@ -283,8 +283,8 @@ export class AssistantTools {
               where pa.credit_transaction_id = ct.id and pa.voided_at is null), 0))
               from credit_transactions ct where ct.customer_id = c.id and ct.status = 'posted' and ct.kind in ('udhaar', 'opening_balance')
                 and ct.due_date < ${today}), 0) as overdue,
-            (select max(payment_date)::text from payments where customer_id = c.id and verification_status = 'verified' and method <> 'credit_note') as last_payment,
-            (select amount_paise from payments where customer_id = c.id and verification_status = 'verified' and method <> 'credit_note'
+            (select max(payment_date)::text from payments where customer_id = c.id and verification_status = 'verified' and reversed_at is null and method not in ('credit_note', 'waiver')) as last_payment,
+            (select amount_paise from payments where customer_id = c.id and verification_status = 'verified' and reversed_at is null and method not in ('credit_note', 'waiver')
               order by payment_date desc, created_at desc limit 1) as last_payment_amount
           from customers c where c.id = ${id}`)
       ).rows;

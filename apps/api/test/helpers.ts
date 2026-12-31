@@ -23,7 +23,7 @@ export interface TestContext {
   close(): Promise<void>;
 }
 
-export async function createTestContext(): Promise<TestContext> {
+export async function createTestContext(env: Record<string, string> = {}): Promise<TestContext> {
   const config = loadConfig({
     NODE_ENV: 'test',
     DATABASE_URL: TEST_APP_URL,
@@ -37,6 +37,7 @@ export async function createTestContext(): Promise<TestContext> {
     PAYMENT_PROVIDER: 'mock',
     METRICS_TOKEN: 'metrics-token-for-tests-0123456789',
     STORAGE_DIR: path.join(os.tmpdir(), `flowledger-test-uploads-${process.pid}`),
+    ...env,
   });
   const app = await createApp(config);
   await app.init();
@@ -73,7 +74,8 @@ export class Client {
   }
   post(path: string, body?: object, headers: Record<string, string> = {}) {
     let r = this.agent.post(this.url(path)).set('X-Requested-With', 'flowledger');
-    for (const [k, v] of Object.entries(headers)) r = r.set(k, v);
+    // Like the real app: every submission has its own key. Pass one explicitly to test retries, or '' to omit it.
+    for (const [k, v] of Object.entries({ 'Idempotency-Key': randomUUID(), ...headers })) if (v) r = r.set(k, v);
     return body ? r.send(body) : r;
   }
   patch(path: string, body: object) {

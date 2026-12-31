@@ -124,7 +124,10 @@ export class OnlinePaymentsService {
     return this.db.orgTx(ref.org_id, async (tx) => {
       const [intent] = await tx.select().from(paymentIntents).where(eq(paymentIntents.id, ref.intent_id)).for('update');
       if (!intent) throw new AppError('NOT_FOUND', 404, 'Unknown order');
-      if (intent.status !== 'created') return { ok: true, status: intent.status, duplicate: true };
+      // A customer may fail once and succeed on a retry of the same order, so 'failed' can still become 'paid'.
+      if (intent.status === 'paid' || intent.status === 'expired' || (intent.status === 'failed' && event.status === 'failed')) {
+        return { ok: true, status: intent.status, duplicate: true };
+      }
       const audit = (action: string, summary: string, metadata?: Record<string, unknown>) =>
         this.audit.record(tx, { orgId: intent.orgId, actorType: 'system', action, entityType: 'customer', entityId: intent.customerId, summary, metadata: { intentId: intent.id, ...metadata } });
 
@@ -134,7 +137,9 @@ export class OnlinePaymentsService {
         return { ok: true, status: 'failed' };
       }
       if (event.amountPaise !== intent.amountPaise) {
-        await tx.update(paymentIntents).set({ status: 'failed', failureReason: 'Amount mismatch reported by provider' }).where(eq(paymentIntents.id, intent.id));
+        if (intent.status === 'created') {
+          await tx.update(paymentIntents).set({ status: 'failed', failureReason: 'Amount mismatch reported by provider' }).where(eq(paymentIntents.id, intent.id));
+        }
         await audit('online_payment.amount_mismatch', 'Provider reported a different amount; payment NOT recorded. Check with the provider.', { expected: intent.amountPaise, reported: event.amountPaise });
         return { ok: true, status: 'failed' };
       }
@@ -156,7 +161,7 @@ export class OnlinePaymentsService {
       } as never);
       await tx
         .update(paymentIntents)
-        .set({ status: 'paid', paymentId: res.payment.id, providerPaymentId: event.providerPaymentId, paidAt: new Date() })
+        .set({ status: 'paid', failureReason: null, paymentId: res.payment.id, providerPaymentId: event.providerPaymentId, paidAt: new Date() })
         .where(eq(paymentIntents.id, intent.id));
       await audit('online_payment.confirmed', `Online payment of ${formatINR(intent.amountPaise)} confirmed by ${provider} and recorded as ${res.payment.reference}`, { paymentId: res.payment.id });
       return { ok: true, status: 'paid', paymentReference: res.payment.reference };

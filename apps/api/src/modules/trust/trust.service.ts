@@ -58,7 +58,7 @@ export class TrustService {
     const rows = await tx.execute<Record<string, unknown>>(sql`
       select ct.id, ct.reference, ct.amount_paise, ct.transaction_date::text as date, ct.due_date::text as due, ct.ack_status, ct.status,
         (select d.status from customer_disputes d where d.credit_transaction_id = ct.id order by d.created_at desc limit 1) as dispute,
-        coalesce((select json_agg(json_build_object('date', p.payment_date::text, 'amount', pa.amount_paise, 'kind', case when p.method = 'credit_note' then 'credit_note' else 'payment' end))
+        coalesce((select json_agg(json_build_object('date', p.payment_date::text, 'amount', pa.amount_paise, 'kind', case when p.method in ('credit_note', 'waiver') then 'credit_note' else 'payment' end))
                   from payment_allocations pa join payments p on p.id = pa.payment_id
                   where pa.credit_transaction_id = ct.id and pa.voided_at is null and p.verification_status = 'verified'), '[]') as settlements
       from credit_transactions ct
@@ -416,7 +416,7 @@ export class TrustService {
     return this.db.orgTx(acct.orgId, async (tx) => {
       if (input.entryId) {
         const [e] = await tx.execute<{ id: string; status: string; ack_status: string; reference: string }>(sql`
-          select id, status, ack_status, reference from credit_transactions where org_id = ${acct.orgId} and customer_id = ${customerId} and id = ${input.entryId} and kind <> 'reversal' for update`).then((r) => r.rows);
+          select id, status, ack_status, reference from credit_transactions where org_id = ${acct.orgId} and customer_id = ${customerId} and id = ${input.entryId} and kind in ('udhaar', 'opening_balance') for update`).then((r) => r.rows);
         if (!e) throw notFound('Entry');
         if (e.status !== 'posted') throw invalidState('This entry was already corrected by the shop');
         const open = await tx.select({ id: customerDisputes.id }).from(customerDisputes).where(and(eq(customerDisputes.creditTransactionId, e.id), inArray(customerDisputes.status, ['open', 'under_review'])));

@@ -310,11 +310,11 @@ function AgingReport() {
                         )}
                         title={t('Collection priority (0–100)')}
                       >
-                        Priority {c.priorityScore}
+                        {t('Priority {n}', { n: c.priorityScore })}
                       </span>
                     </span>
                     {c.phone ? (
-                      <Button asChild variant="secondary" size="icon" aria-label={`Call ${c.customerName}`}>
+                      <Button asChild variant="secondary" size="icon" aria-label={t('Call {name}', { name: c.customerName })}>
                         <a href={`tel:${c.phone}`}>
                           <Phone />
                         </a>
@@ -361,7 +361,7 @@ function CollectionsReport({ from, to }: { from: string; to: string }) {
       {q.error ? <ErrorPanel message={errorMessage(q.error)} onRetry={() => q.refetch()} /> : null}
       <Card>
         <ReportHeader
-          title={q.data ? `Collected ${inr(q.data.totalPaise)}` : t('Collections')}
+          title={q.data ? t('Collected {amount}', { amount: inr(q.data.totalPaise) }) : t('Collections')}
           description={t('Money received from customers. Returns (credit notes) are not counted as collections.')}
           action={<CsvButton path={path('reports/collections')} name="collections.csv" query={{ from, to }} />}
         />
@@ -375,7 +375,7 @@ function CollectionsReport({ from, to }: { from: string; to: string }) {
                 {q.data.byMethod.map((m) => (
                   <li key={m.method} className="flex justify-between gap-3">
                     <span>
-                      {METHOD_LABELS[m.method] ?? m.method} <span className="text-xs text-muted">· {m.count}</span>
+                      {tx(METHOD_LABELS[m.method] ?? m.method)} <span className="text-xs text-muted">· {m.count}</span>
                     </span>
                     <span className="num font-medium">{inr(m.amountPaise)}</span>
                   </li>
@@ -408,7 +408,7 @@ function CollectionsReport({ from, to }: { from: string; to: string }) {
                 <span className="min-w-0">
                   <span className="block truncate font-medium">{r.customerName}</span>
                   <span className="block text-xs text-muted">
-                    {r.reference} · {date(r.paymentDate)} · {METHOD_LABELS[r.method] ?? r.method}
+                    {r.reference} · {date(r.paymentDate)} · {tx(METHOD_LABELS[r.method] ?? r.method)}
                   </span>
                 </span>
                 <span className="num font-semibold text-positive">{inr(r.amountPaise)}</span>
@@ -423,7 +423,7 @@ function CollectionsReport({ from, to }: { from: string; to: string }) {
 
 export default function ReportsPage() {
   const { can } = useOrg();
-  if (!can('reports.read')) return <NoAccess what="reports" />;
+  if (!can('reports.read')) return <NoAccess />;
   return (
     <Suspense>
       <ReportsView />

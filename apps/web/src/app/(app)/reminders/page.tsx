@@ -4,12 +4,12 @@ import * as React from 'react';
 import Link from 'next/link';
 import { Suspense } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BellOff, BellRing, CalendarClock, RotateCcw, XCircle } from 'lucide-react';
+import { BellOff, BellRing, CalendarClock, MessageCircle, RotateCcw, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
-import type { NotificationLogDto, Paginated, UpcomingReminderDto } from '@flowledger/contracts';
+import type { NotificationLogDto, Paginated, ReminderToSendDto, UpcomingReminderDto } from '@flowledger/contracts';
 import { api, errorMessage } from '@/lib/api';
 import { useOrg } from '@/lib/session';
-import { date, dateTime, inr, offsetLabel, REMINDER_CHANNEL_LABELS } from '@/lib/utils';
+import { date, dateTime, inr, offsetLabel, REMINDER_CHANNEL_LABELS, whatsAppLink } from '@/lib/utils';
 import { useListParams } from '@/lib/use-list-params';
 import { Badge } from '@/components/status';
 import { Button } from '@/components/ui/button';
@@ -45,6 +45,44 @@ function ruleLabel(ruleKey: string | null): string | null {
   const after = /^overdue_(\d+)$/.exec(ruleKey);
   if (after) return offsetLabel(Number(after[1]));
   return ruleKey.replace(/_/g, ' ');
+}
+
+/**
+ * Reminders the shopkeeper sends from their own WhatsApp: free, from a number the customer knows, and with
+ * nothing to set up. Shown for customers whose channel is not connected for automatic sending.
+ */
+function SendToday() {
+  const { path, can } = useOrg();
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ['reminders', 'to-send'], queryFn: () => api<{ items: ReminderToSendDto[] }>(path('reminders/to-send')) });
+  const opened = useMutation({
+    mutationFn: (customerId: string) => api(path(`reminders/to-send/${customerId}/opened`), { method: 'POST' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['reminders'] }),
+    onError: (e) => toast.error(errorMessage(e)),
+  });
+  if (!q.data?.items.length) return null;
+  return (
+    <Card className="mb-6">
+      <CardHeader title={t('Send today')} description={t('Tap to open the message in your WhatsApp. You check it and press send yourself.')} />
+      <ul className="divide-y divide-line border-t border-line">
+        {q.data.items.map((r) => (
+          <li key={r.customerId} className="flex items-center justify-between gap-3 px-4 py-3 sm:px-5">
+            <div className="min-w-0">
+              <Link href={`/customers/${r.customerId}`} className="block truncate font-medium hover:underline">{r.customerName}</Link>
+              <p className="num text-sm text-muted">{inr(r.dueAmountPaise)}</p>
+            </div>
+            {can('acknowledgements.send') ? (
+              <Button asChild variant="positive" size="sm">
+                <a href={whatsAppLink(r.phone, r.message)} target="_blank" rel="noopener noreferrer" onClick={() => opened.mutate(r.customerId)}>
+                  <MessageCircle /> {t('WhatsApp')}
+                </a>
+              </Button>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
 }
 
 function RemindersView() {
@@ -88,7 +126,7 @@ function RemindersView() {
     onError: (e) => toast.error(errorMessage(e)),
   });
 
-  if (!can('customers.read')) return <NoAccess what="reminders" />;
+  if (!can('customers.read')) return <NoAccess />;
   const enabled = upcoming.data?.remindersEnabled ?? settings?.remindersEnabled ?? true;
   const manage = can('reminders.manage');
 
@@ -118,9 +156,11 @@ function RemindersView() {
         </p>
       ) : null}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+      {enabled ? <SendToday /> : null}
+
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <Card>
-          <div className="border-b border-line p-4">
+          <div className="overflow-x-auto border-b border-line p-4">
             <Segmented<StatusFilter>
               label={t('Reminder status')}
               value={p.status as StatusFilter}
@@ -159,18 +199,24 @@ function RemindersView() {
                           )}
                         </p>
                         <p className="text-xs text-subtle">
-                          {REMINDER_CHANNEL_LABELS[n.channel] ?? n.channel}
+                          {tx(REMINDER_CHANNEL_LABELS[n.channel] ?? n.channel)}
                           {n.recipientMasked ? ` · ${n.recipientMasked}` : ''}
                           {ruleLabel(n.ruleKey) ? ` · ${ruleLabel(n.ruleKey)}` : ''}
                         </p>
                       </div>
-                      <Badge tone={STATUS_TONE[n.status]}>{tx(STATUS_LABEL[n.status])}</Badge>
+                      {n.sentByShop ? <Badge tone="info">{t('Sent by you')}</Badge> : <Badge tone={STATUS_TONE[n.status]}>{tx(STATUS_LABEL[n.status])}</Badge>}
                     </div>
-                    <p className="mt-1.5 text-ink/90">{n.body}</p>
+                    <p className="mt-1.5 break-words text-ink/90">{n.body}</p>
                     <p className="mt-1 text-xs text-muted">
-                      {n.deliveredAt ? `Delivered ${dateTime(n.deliveredAt)}` : n.sentAt ? `Sent ${dateTime(n.sentAt)}` : `Created ${dateTime(n.createdAt)}`}
-                      {n.attempts > 1 ? ` · ${n.attempts} attempts` : ''}
-                      {n.error ? ` · ${n.error}` : ''}
+                      {n.sentByShop
+                        ? t('Opened in your WhatsApp {date}', { date: dateTime(n.sentAt!) })
+                        : n.deliveredAt
+                          ? t('Delivered {date}', { date: dateTime(n.deliveredAt) })
+                          : n.sentAt
+                            ? t('Sent {date}', { date: dateTime(n.sentAt) })
+                            : t('Created {date}', { date: dateTime(n.createdAt) })}
+                      {n.attempts > 1 ? ` · ${t('{n} attempts', { n: n.attempts })}` : ''}
+                      {n.error ? ` · ${tx(n.error)}` : ''}
                     </p>
                     {manage && (n.status === 'queued' || n.status === 'failed') ? (
                       <div className="mt-2 flex gap-2">
@@ -213,7 +259,7 @@ function RemindersView() {
                     <span className="num shrink-0">{inr(u.dueAmountPaise)}</span>
                   </div>
                   <p className="text-xs text-muted">
-                    {date(u.date)} · {REMINDER_CHANNEL_LABELS[u.channel]}
+                    {date(u.date)} · {tx(REMINDER_CHANNEL_LABELS[u.channel])}
                     {ruleLabel(u.ruleKey) ? ` · ${ruleLabel(u.ruleKey)}` : ''}
                   </p>
                 </li>
@@ -221,7 +267,8 @@ function RemindersView() {
             </ul>
           ) : null}
           <p className="border-t border-line px-5 py-3 text-xs text-muted">
-            Change the schedule and channel in <Link href="/settings" className="font-medium text-navy-700 hover:underline">{t('Settings')}</Link>, or per customer on their Reminders tab.
+            {t('Change the reminder days for all customers in Settings, or for one customer on their Reminders tab.')}{' '}
+            <Link href="/settings" className="font-medium text-navy-700 hover:underline">{t('Settings')}</Link>
           </p>
         </Card>
       </div>

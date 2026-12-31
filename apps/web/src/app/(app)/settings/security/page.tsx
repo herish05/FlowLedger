@@ -142,12 +142,12 @@ function SetupForm({ setup, onEnabled }: { setup: MfaSetupResponse; onEnabled: (
         enable.mutate();
       }}
     >
-      <img src={setup.qrSvgDataUrl} alt="QR code for your authenticator app" className="mx-auto size-48 rounded-lg border border-line bg-white p-2" />
+      <img src={setup.qrSvgDataUrl} alt={t('QR code for your authenticator app')} className="mx-auto size-48 rounded-lg border border-line bg-white p-2" />
       <div className="text-center text-sm">
         <p className="text-muted">{t('Can’t scan? Type this key into the app:')}</p>
         <p className="num mt-1 font-mono text-[15px] font-semibold break-all text-ink" data-testid="mfa-secret">{grouped}</p>
       </div>
-      <Field id="setup-code" label="6-digit code from the app">
+      <Field id="setup-code" label={t('6-digit code from the app')}>
         <Input id="setup-code" inputMode="numeric" autoComplete="one-time-code" className="num text-lg tracking-widest" value={code} onChange={(e) => setCode(codeInput(e.target.value))} />
       </Field>
       {error ? <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p> : null}

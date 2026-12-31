@@ -113,7 +113,7 @@ export function Pagination({
   return (
     <nav className="flex items-center justify-between border-t border-line px-5 py-3 text-sm" aria-label={t('Pagination')}>
       <span className="text-muted">
-        Page {page} of {pages} · {total} total
+        {t('Page {page} of {pages} · {total} total', { page, pages, total })}
       </span>
       <div className="flex gap-2">
         <button
@@ -194,10 +194,10 @@ export function Stat({
 }
 
 /** Shown when a member opens a page their role cannot use (the API would refuse it anyway). */
-export function NoAccess({ what }: { what: string }) {
+export function NoAccess() {
   return (
     <div className="mx-auto mt-10 max-w-md rounded-[var(--radius-card)] border border-line bg-surface px-6 py-10 text-center">
-      <p className="font-semibold text-ink">You don’t have access to {what}</p>
+      <p className="font-semibold text-ink">{t('You don’t have access to this page')}</p>
       <p className="mt-1 text-sm text-muted">{t('Your role doesn’t include this section. Ask the business owner if you need it.')}</p>
       <a href="/" className="mt-4 inline-block text-sm font-medium text-navy-700 hover:underline">{t('Go to home')}</a>
     </div>

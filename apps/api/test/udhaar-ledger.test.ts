@@ -141,7 +141,7 @@ describe('Scenario 8: duplicate payment submission', () => {
     const r = await owner.pay({ customerId: c, amountPaise: 200, method: 'cash' }, 'retry-key-0002');
     expect(r.status).toBe(409);
     expect(r.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
-    const noKey = await owner.post('payments', { customerId: c, amountPaise: 100, method: 'cash' });
+    const noKey = await owner.post('payments', { customerId: c, amountPaise: 100, method: 'cash' }, { 'Idempotency-Key': '' });
     expect(noKey.body.error.code).toBe('IDEMPOTENCY_KEY_REQUIRED');
   });
 

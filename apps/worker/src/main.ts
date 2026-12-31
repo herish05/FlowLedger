@@ -15,18 +15,20 @@ const env = z
   .object({
     DATABASE_URL: z.string().url(),
     REDIS_URL: z.string().url(),
-    MESSAGING_PROVIDER: z.enum(['mock']).default('mock'),
+    MESSAGING_PROVIDER: z.enum(['none', 'mock']).default('none'),
+    SMTP_URL: z.string().url().optional(),
+    EMAIL_FROM: z.string().min(3).optional(),
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   })
-  .parse(process.env);
+  .parse(Object.fromEntries(Object.entries(process.env).filter(([, v]) => v !== '')));
 
 const log = pino({ name: 'flowledger-worker' });
 const QUEUE = 'flowledger';
 
 async function main() {
   const connection = new IORedis(env.REDIS_URL, { maxRetriesPerRequest: null });
-  const db = createDb(env.DATABASE_URL, { max: 5 });
-  const provider = createMessagingProvider(env.MESSAGING_PROVIDER, env.NODE_ENV === 'development' ? (l) => log.info(l) : undefined);
+  const db = createDb(env.DATABASE_URL, { max: 5, statement_timeout: 120_000 });
+  const provider = createMessagingProvider(env, env.NODE_ENV === 'development' ? (l) => log.info(l) : undefined);
   const queue = new Queue(QUEUE, {
     connection,
     defaultJobOptions: { attempts: 5, backoff: { type: 'exponential', delay: 60_000 }, removeOnComplete: 1000, removeOnFail: 5000 },
@@ -51,7 +53,7 @@ async function main() {
           return { orgs: r.length, changed: r.reduce((n, o) => n + o.changed.length, 0) };
         }
         case 'reminders.scan':
-          return scanReminders(db, now, enqueue);
+          return scanReminders(db, provider, now, enqueue);
         case 'reminders.requeue':
           return { requeued: await requeueStale(db, now, enqueue) };
         case 'statements.monthly': {

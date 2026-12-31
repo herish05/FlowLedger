@@ -39,7 +39,7 @@ function ProductsView() {
   const archive = useMutation({
     mutationFn: (x: { id: string; archived: boolean }) => api<ProductDto>(path(`products/${x.id}`), { method: 'PATCH', body: { archived: x.archived } }),
     onSuccess: (r) => {
-      toast.success(r.archived ? `${r.name} archived` : `${r.name} restored`);
+      toast.success(r.archived ? t('{name} archived', { name: r.name }) : t('{name} restored', { name: r.name }));
       qc.invalidateQueries({ queryKey: ['products'] });
     },
     onError: (e) => toast.error(errorMessage(e)),
@@ -86,7 +86,7 @@ function ProductsView() {
                   <span className="min-w-0">
                     <span className={cn('block truncate font-medium', x.archived && 'text-muted')}>{x.name}</span>
                     <span className="block truncate text-xs text-muted">
-                      {[x.sku, x.hsnCode ? `HSN ${x.hsnCode}` : null, `per ${x.unit}`, `GST ${gstRateLabel(x.gstRateBp)}${x.gstRateBp ? (x.priceIncludesTax ? ' incl.' : ' extra') : ''}`]
+                      {[x.sku, x.hsnCode ? `HSN ${x.hsnCode}` : null, t('per {unit}', { unit: x.unit }), `GST ${gstRateLabel(x.gstRateBp)}${x.gstRateBp ? ` ${x.priceIncludesTax ? t('incl.') : t('extra')}` : ''}`]
                         .filter(Boolean)
                         .join(' · ')}
                     </span>
@@ -94,18 +94,18 @@ function ProductsView() {
                   <span className="flex shrink-0 items-center gap-2">
                     <span className="flex flex-col items-end">
                       <span className="num font-semibold">{inr(x.salePricePaise, { compactWhole: false })}</span>
-                      {x.costPricePaise !== null ? <span className="num text-xs text-muted">cost {inr(x.costPricePaise, { compactWhole: false })}</span> : null}
+                      {x.costPricePaise !== null ? <span className="num text-xs text-muted">{t('cost {amount}', { amount: inr(x.costPricePaise, { compactWhole: false }) })}</span> : null}
                     </span>
                     {x.archived ? <Badge tone="neutral">{t('Archived')}</Badge> : null}
                     {canWrite ? (
                       <>
-                        <Button size="sm" variant="ghost" aria-label={`Edit ${x.name}`} onClick={() => setEditing(x)}>
+                        <Button size="sm" variant="ghost" aria-label={t('Edit {name}', { name: x.name })} onClick={() => setEditing(x)}>
                           <Pencil />
                         </Button>
                         <Button
                           size="sm"
                           variant="ghost"
-                          aria-label={x.archived ? `Restore ${x.name}` : `Archive ${x.name}`}
+                          aria-label={x.archived ? t('Restore {name}', { name: x.name }) : t('Archive {name}', { name: x.name })}
                           onClick={() => archive.mutate({ id: x.id, archived: !x.archived })}
                         >
                           {x.archived ? <ArchiveRestore /> : <Archive />}
@@ -147,7 +147,7 @@ function ProductForm({ product, onDone }: { product: ProductDto | null; onDone: 
     mutationFn: (body: object) =>
       product ? api<ProductDto>(path(`products/${product.id}`), { method: 'PATCH', body }) : api<ProductDto>(path('products'), { method: 'POST', body }),
     onSuccess: (r) => {
-      toast.success(product ? `${r.name} updated` : `${r.name} added`);
+      toast.success(product ? t('{name} updated', { name: r.name }) : t('{name} added', { name: r.name }));
       qc.invalidateQueries({ queryKey: ['products'] });
       onDone();
     },
@@ -231,7 +231,7 @@ function ProductForm({ product, onDone }: { product: ProductDto | null; onDone: 
 
 export default function ProductsPage() {
   const { can } = useOrg();
-  if (!can('products.read')) return <NoAccess what="products" />;
+  if (!can('products.read')) return <NoAccess />;
   return (
     <Suspense>
       <ProductsView />

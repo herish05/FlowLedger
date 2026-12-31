@@ -13,6 +13,10 @@ export const PERMISSIONS = [
   'udhaar.correct',
   'payments.read',
   'payments.create',
+  /** Undo a wrong payment, or give an advance back. */
+  'payments.correct',
+  /** Give up part of a balance: settlement discount or bad debt. */
+  'payments.waive',
   'acknowledgements.send',
   'acknowledgements.staff_record',
   'disputes.read',
@@ -63,6 +67,8 @@ export const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
   accountant: new Set<Permission>([
     ...READ,
     'payments.create',
+    'payments.correct',
+    'payments.waive',
     'udhaar.correct',
     'disputes.comment',
     'disputes.resolve',
@@ -82,6 +88,8 @@ export const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     'udhaar.override_limit',
     'udhaar.correct',
     'payments.create',
+    'payments.correct',
+    'payments.waive',
     'acknowledgements.send',
     'acknowledgements.staff_record',
     'disputes.comment',

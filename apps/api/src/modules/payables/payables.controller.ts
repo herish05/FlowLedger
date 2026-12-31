@@ -5,10 +5,11 @@ import {
   listBillsQuery,
   listSupplierPaymentsQuery,
   reverseSchema,
+  undoPaymentSchema,
   uuid,
 } from '@flowledger/contracts';
 import type { Response } from 'express';
-import { requireIdempotencyKey } from '../../common/idempotency';
+import { markReplay, requireIdempotencyKey } from '../../common/idempotency';
 import { Ctx, parse, RequirePermission, type OrgContext } from '../../common/request-context';
 import { PayablesService } from './payables.service';
 
@@ -30,8 +31,8 @@ export class PayablesController {
 
   @Post('bills')
   @RequirePermission('payables.create')
-  createBill(@Ctx() ctx: OrgContext, @Body() body: unknown) {
-    return this.payables.createBill(ctx, parse(createBillSchema, body));
+  async createBill(@Ctx() ctx: OrgContext, @Body() body: unknown, @Headers('idempotency-key') key: string | undefined, @Res({ passthrough: true }) res: Response) {
+    return markReplay(res, await this.payables.createBill(ctx, parse(createBillSchema, body), requireIdempotencyKey(key))).bill;
   }
 
   @Get('bills/:id')
@@ -61,9 +62,13 @@ export class PayablesController {
     @Headers('idempotency-key') key: string | undefined,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const { replayed, ...result } = await this.payables.createPayment(ctx, parse(createSupplierPaymentSchema, body), requireIdempotencyKey(key));
-    if (replayed) res.status(200).setHeader('Idempotent-Replayed', 'true');
-    return result;
+    return markReplay(res, await this.payables.createPayment(ctx, parse(createSupplierPaymentSchema, body), requireIdempotencyKey(key)));
+  }
+
+  @Post('payments/:id/undo')
+  @RequirePermission('payables.correct')
+  async undoPayment(@Ctx() ctx: OrgContext, @Param('id') id: string, @Body() body: unknown, @Headers('idempotency-key') key: string | undefined, @Res({ passthrough: true }) res: Response) {
+    return markReplay(res, await this.payables.undoPayment(ctx, parse(uuid, id), parse(undoPaymentSchema, body), requireIdempotencyKey(key)));
   }
 
   @Get('payments/:id')

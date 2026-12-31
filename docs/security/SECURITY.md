@@ -162,13 +162,25 @@ Source of truth: `packages/contracts/src/permissions.ts`.
 - **Audit:** every question is logged with its intent, mode and the tools used, never the answer text.
 - **Before enabling a real provider:** review the provider's data-processing terms. Customer names and balances are sent to it when the AI mode is on.
 
+## Browser, availability and backup controls
+
+- **Content Security Policy:** every page gets a fresh nonce (`apps/web/src/middleware.ts`). Only scripts that Next.js put in the page can run; no framing, no third-party connections. Fonts are part of the app.
+- **Duplicate protection:** every request that records money needs an `Idempotency-Key`, kept for 30 days. The apps keep the same key until the server confirms (`apps/web/src/lib/submit-key.ts`).
+- **Database limits:** 5 s to get a connection, 20 s per statement, 10 s for a lock, 30 s idle in a transaction (`packages/database/src/client.ts`).
+- **Honest messaging:** `MESSAGING_PROVIDER=mock` stops the API and worker from starting in production. A channel that is not connected is never offered, queued or logged as sent.
+- **Backups:** the `backup` service makes a checked dump of the database and uploads every night and keeps 14 days. It is on the same server: copy it elsewhere too.
+
+## Dependency policy
+
+- Versions are pinned exactly. `pnpm audit --prod` should be clean before a release.
+- `overrides` in `pnpm-workspace.yaml` raise packages we do not use directly (postcss, sharp, semver) to a patched version. Remove an override once the parent package needs that version itself.
+- Accepted for now: `cron-parser` 4.9.0 inside BullMQ (GHSA-r9w7-75q6-r884, moderate). The fix exists only in version 5, whose API BullMQ 5 does not use. It needs a hostile cron pattern, and our jobs use fixed intervals only. Never pass user input as a cron pattern; recheck when upgrading BullMQ.
+
 ## Not yet in place (must be done before production)
 
-- A real email provider for verification and reset links (only the mock exists), and an option for owners to require MFA for every staff member.
-- Encryption at rest: relies on the managed Postgres or disk encryption, which has not been configured yet. Field-level encryption for phone numbers is still to be decided.
-- Malware scanning and file uploads: no upload endpoints exist yet.
-- Centralised logging, alerting, WAF, secret manager integration, penetration test.
-- Data export and account deletion workflows. Retention means financial records are kept; personal data needs a redaction design.
-- Platform super-admin with audited, time-boxed support access.
-- Messaging compliance: TRAI DLT template registration and WhatsApp template approval. Only the mock provider exists.
-- Speech-to-text: no real provider is configured. Before enabling one, review its data processing and retention terms, because customer names are spoken.
+- A real mail account for `SMTP_URL`. SMS needs DLT registration and templates; automatic WhatsApp needs approved templates.
+- Encryption at rest depends on the server's disk or the managed database. Whether to encrypt phone numbers separately is still to be decided.
+- Off-site copy of backups, central logs, alerts and an independent penetration test.
+- Privacy notice, terms and a written breach procedure (DPDP Rules, from about 13 May 2027).
+- `erase_customer_pii` uses `session_replication_role`, which needs a superuser as owner. It works in the Compose deployment; most managed databases will refuse it.
+- Legal advice on sharing TrustScore between shops (see `docs/product/STRATEGY.md`). Speech-to-text providers need a data-processing review.

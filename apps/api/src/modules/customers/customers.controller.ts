@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, Patch, Post, Put, Query, Res } from '@nestjs/common';
 import {
   createCustomerSchema,
   customerReminderSettingsSchema,
@@ -7,6 +7,8 @@ import {
   updateCustomerSchema,
   uuid,
 } from '@flowledger/contracts';
+import type { Response } from 'express';
+import { markReplay, requireIdempotencyKey } from '../../common/idempotency';
 import { Ctx, parse, RequirePermission, type OrgContext } from '../../common/request-context';
 import { CustomersService } from './customers.service';
 
@@ -22,8 +24,8 @@ export class CustomersController {
 
   @Post()
   @RequirePermission('customers.write')
-  create(@Ctx() ctx: OrgContext, @Body() body: unknown) {
-    return this.customers.create(ctx, parse(createCustomerSchema, body));
+  async create(@Ctx() ctx: OrgContext, @Body() body: unknown, @Headers('idempotency-key') key: string | undefined, @Res({ passthrough: true }) res: Response) {
+    return markReplay(res, await this.customers.create(ctx, parse(createCustomerSchema, body), requireIdempotencyKey(key)));
   }
 
   @Get(':id')

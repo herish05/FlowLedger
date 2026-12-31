@@ -7,12 +7,13 @@ import { AlertTriangle, Ban, CheckCircle2, ChevronDown, Plus, ShieldAlert, Trash
 import type { CreateUdhaarResponse, CreditCheckResponse } from '@flowledger/contracts';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import { useOrg } from '@/lib/session';
+import { useSubmitKey } from '@/lib/submit-key';
 import { addDays, cn, date, inr, rupeesToPaise } from '@/lib/utils';
 import { Button } from './ui/button';
 import { Field, Input, Textarea } from './ui/input';
 import { CustomerPicker, useDebounced, usePickedCustomer, type PickedCustomer } from './customer-picker';
 import { AckShare } from './ack-share';
-import { t, tx } from '@/lib/i18n/translate';
+import { l, t, tx } from '@/lib/i18n/translate';
 
 interface Values {
   amount: string;
@@ -26,9 +27,9 @@ interface Values {
 }
 
 const DUE_CHIPS = [
-  { days: 7, label: '7 days' },
-  { days: 15, label: '15 days' },
-  { days: 30, label: '30 days' },
+  { days: 7, label: l('7 days') },
+  { days: 15, label: l('15 days') },
+  { days: 30, label: l('30 days') },
 ];
 
 export function UdhaarForm({ initialCustomerId, onDone }: { initialCustomerId?: string | null; onDone?: () => void }) {
@@ -69,9 +70,11 @@ export function UdhaarForm({ initialCustomerId, onDone }: { initialCustomerId?: 
   const blocked = decision?.decision === 'block' || (decision?.decision === 'override_required' && !decision.canOverride);
   const needsReason = decision?.decision === 'override_required' && decision.canOverride;
 
+  const submitKey = useSubmitKey();
   const submit = useMutation({
-    mutationFn: (body: object) => api<CreateUdhaarResponse>(path('udhaar'), { method: 'POST', body }),
+    mutationFn: (body: object) => api<CreateUdhaarResponse>(path('udhaar'), { method: 'POST', body, headers: submitKey.headers() }),
     onSuccess: (res) => {
+      submitKey.renew();
       setResult(res);
       qc.invalidateQueries({ queryKey: ['udhaar'] });
       qc.invalidateQueries({ queryKey: ['customers'] });
@@ -155,8 +158,8 @@ export function UdhaarForm({ initialCustomerId, onDone }: { initialCustomerId?: 
           {result.entry.customerName} · {result.entry.reference}
         </p>
         <p className="num mt-3 rounded-lg bg-navy-50 px-3 py-2 text-sm">
-          New balance: <strong>{inr(result.balanceAfterPaise)}</strong>
-          {result.entry.dueDate ? <> · due {date(result.entry.dueDate)}</> : null}
+          {t('New balance:')} <strong>{inr(result.balanceAfterPaise)}</strong>
+          {result.entry.dueDate ? <> · {t('due {date}', { date: date(result.entry.dueDate) })}</> : null}
         </p>
         <p className="mt-3 flex items-center gap-1.5 text-xs text-pending">
           <AlertTriangle className="size-3.5" aria-hidden /> {t('Not yet acknowledged by the customer')}
@@ -248,14 +251,14 @@ export function UdhaarForm({ initialCustomerId, onDone }: { initialCustomerId?: 
             {...form.register('dueDate')}
           />
         </div>
-        {dueDate ? <p className="mt-1.5 text-sm text-muted">Due {date(dueDate)}</p> : null}
+        {dueDate ? <p className="mt-1.5 text-sm text-muted">{t('Due {date}', { date: date(dueDate) })}</p> : null}
       </fieldset>
 
       <CreditPanel decision={decision} loading={check.isFetching && !decision} />
 
       {needsReason ? (
         <Field id="udhaar-override" label={t('Reason to go over the limit')} error={errors.overrideReason?.message} hint={t('This is saved in the audit log.')}>
-          <Input id="udhaar-override" placeholder="e.g. Regular customer, festival purchase" {...form.register('overrideReason')} />
+          <Input id="udhaar-override" placeholder={t('e.g. Regular customer, festival purchase')} {...form.register('overrideReason')} />
         </Field>
       ) : null}
 
@@ -283,15 +286,15 @@ export function UdhaarForm({ initialCustomerId, onDone }: { initialCustomerId?: 
           </Field>
           <div>
             <p className="mb-2 text-sm font-medium">
-              Items <span className="font-normal text-subtle">(optional — line totals must add up to the amount)</span>
+              {t('Items')} <span className="font-normal text-subtle">{t('(optional — line totals must add up to the amount)')}</span>
             </p>
             <div className="flex flex-col gap-2">
               {items.fields.map((f, i) => (
                 <div key={f.id} className="grid grid-cols-[1fr_4.5rem_6.5rem_2.75rem] items-start gap-2">
-                  <Input aria-label={`Item ${i + 1} name`} placeholder={t('Item')} aria-invalid={!!errors.items?.[i]?.name} {...form.register(`items.${i}.name`)} />
-                  <Input aria-label={`Item ${i + 1} quantity`} placeholder={t('Qty')} inputMode="decimal" {...form.register(`items.${i}.quantity`)} />
-                  <Input aria-label={`Item ${i + 1} line total in rupees`} placeholder="₹" inputMode="decimal" className="num" aria-invalid={!!errors.items?.[i]?.amount} {...form.register(`items.${i}.amount`)} />
-                  <Button type="button" variant="ghost" size="icon" aria-label={`Remove item ${i + 1}`} onClick={() => items.remove(i)}>
+                  <Input aria-label={t('Item {n} name', { n: i + 1 })} placeholder={t('Item')} aria-invalid={!!errors.items?.[i]?.name} {...form.register(`items.${i}.name`)} />
+                  <Input aria-label={t('Item {n} quantity', { n: i + 1 })} placeholder={t('Qty')} inputMode="decimal" {...form.register(`items.${i}.quantity`)} />
+                  <Input aria-label={t('Item {n} line total in rupees', { n: i + 1 })} placeholder="₹" inputMode="decimal" className="num" aria-invalid={!!errors.items?.[i]?.amount} {...form.register(`items.${i}.amount`)} />
+                  <Button type="button" variant="ghost" size="icon" aria-label={t('Remove item {n}', { n: i + 1 })} onClick={() => items.remove(i)}>
                     <Trash2 />
                   </Button>
                 </div>
@@ -310,7 +313,7 @@ export function UdhaarForm({ initialCustomerId, onDone }: { initialCustomerId?: 
         </p>
       ) : null}
 
-      <Button type="submit" size="lg" loading={submit.isPending} disabled={blocked}>
+      <Button type="submit" size="lg" loading={submit.isPending || (prefill.isLoading && !customer)} disabled={blocked}>
         {amountPaise ? `${t('Record udhaar')} · ${inr(amountPaise)}` : t('Record udhaar')}
       </Button>
       <p className="text-center text-xs text-muted">{t('The entry will show as “not acknowledged” until your customer confirms it.')}</p>

@@ -50,6 +50,10 @@ if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
 export const DEMO_EMAIL = 'demo@flowledger.local';
 export const DEMO_PASSWORD = 'flowledger-demo-2026';
 
+let seq = 0;
+/** Each seeded record is written once per run, so any unique key will do. */
+const seedKey = () => `seed-${Date.now()}-${++seq}`;
+
 function ownerCtx(orgId: string, userId: string): OrgContext {
   return { orgId, userId, role: 'owner', permissions: ROLE_PERMISSIONS.owner, timezone: 'Asia/Kolkata', ipHash: null, userAgent: 'seed' };
 }
@@ -66,17 +70,17 @@ async function seedMoneyOut(app: INestApplicationContext, ctx: OrgContext): Prom
   await cash.setOpening(ctx, openingCashSchema.parse({ asOfDate: d(-45), cashPaise: 2500000, bankPaise: 8500000 }));
 
   const shree = await suppliers.create(ctx, createSupplierSchema.parse({ name: 'Shree Ganesh Distributors', phone: '+919888877766', gstin: '03AABCS1234F1Z5', paymentTermsDays: 15 }));
-  await payables.createBill(ctx, createBillSchema.parse({ supplierId: shree.id, amountPaise: 4250000, billNumber: 'SGD/1182', billDate: d(-30), description: 'FMCG stock — monthly' }));
+  await payables.createBill(ctx, createBillSchema.parse({ supplierId: shree.id, amountPaise: 4250000, billNumber: 'SGD/1182', billDate: d(-30), description: 'FMCG stock — monthly' }), seedKey());
   await payables.createPayment(ctx, createSupplierPaymentSchema.parse({ supplierId: shree.id, amountPaise: 4250000, method: 'bank_transfer', paymentDate: d(-14), externalReference: 'NEFT88123' }), `seed-sup-1-${ctx.orgId}`);
-  await payables.createBill(ctx, createBillSchema.parse({ supplierId: shree.id, amountPaise: 3875000, billNumber: 'SGD/1240', billDate: d(-8), description: 'FMCG stock — festive top-up' }));
+  await payables.createBill(ctx, createBillSchema.parse({ supplierId: shree.id, amountPaise: 3875000, billNumber: 'SGD/1240', billDate: d(-8), description: 'FMCG stock — festive top-up' }), seedKey());
 
   const dairy = await suppliers.create(ctx, createSupplierSchema.parse({ name: 'Verka Milk Agency', phone: '+919814400011', paymentTermsDays: 7 }));
-  await payables.createBill(ctx, createBillSchema.parse({ supplierId: dairy.id, amountPaise: 1840000, billNumber: 'VK-2201', billDate: d(-12), description: 'Milk and paneer — fortnight' }));
+  await payables.createBill(ctx, createBillSchema.parse({ supplierId: dairy.id, amountPaise: 1840000, billNumber: 'VK-2201', billDate: d(-12), description: 'Milk and paneer — fortnight' }), seedKey());
   await payables.createPayment(ctx, createSupplierPaymentSchema.parse({ supplierId: dairy.id, amountPaise: 1000000, method: 'cash', paymentDate: d(-2) }), `seed-sup-2-${ctx.orgId}`);
 
-  await expenses.create(ctx, createExpenseSchema.parse({ amountPaise: 245000, category: 'utilities', method: 'upi', expenseDate: d(-6), description: 'Electricity bill (PSPCL)', payee: 'PSPCL' }));
-  await expenses.create(ctx, createExpenseSchema.parse({ amountPaise: 18000, category: 'transport', method: 'cash', expenseDate: d(-1), description: 'Delivery auto fare' }));
-  await expenses.create(ctx, createExpenseSchema.parse({ amountPaise: 9500, category: 'supplies', method: 'cash', expenseDate: today, description: 'Carry bags and tape' }));
+  await expenses.create(ctx, createExpenseSchema.parse({ amountPaise: 245000, category: 'utilities', method: 'upi', expenseDate: d(-6), description: 'Electricity bill (PSPCL)', payee: 'PSPCL' }), seedKey());
+  await expenses.create(ctx, createExpenseSchema.parse({ amountPaise: 18000, category: 'transport', method: 'cash', expenseDate: d(-1), description: 'Delivery auto fare' }), seedKey());
+  await expenses.create(ctx, createExpenseSchema.parse({ amountPaise: 9500, category: 'supplies', method: 'cash', expenseDate: today, description: 'Carry bags and tape' }), seedKey());
 
   const firstOfMonth = `${d(-40).slice(0, 8)}05`;
   const rent = await expenses.createRecurring(ctx, createRecurringExpenseSchema.parse({ description: 'Shop rent', category: 'rent', amountPaise: 1800000, method: 'bank_transfer', payee: 'Mr Arora (landlord)', frequency: 'monthly', startDate: firstOfMonth }));
@@ -102,8 +106,7 @@ async function seedSales(app: INestApplicationContext, ctx: OrgContext): Promise
   const biscuits = await p('Parle-G 250g', 2500, 1800, 2100, '1905');
   const named = async (name: string) =>
     (await db.tx(ctx, (tx) => tx.execute<{ id: string }>(sql`select id from customers where name = ${name} limit 1`))).rows[0]?.id;
-  let key = 0;
-  const sell = (body: object) => sales.create(ctx, createSaleSchema.parse(body), `seed-sale-${++key}-${ctx.orgId}`);
+  const sell = (body: object) => sales.create(ctx, createSaleSchema.parse(body), seedKey());
 
   await sell({ paymentMode: 'cash', saleDate: d(-6), lines: [{ productId: atta, quantityMilli: 1000 }, { productId: dal, quantityMilli: 2000 }] });
   await sell({ paymentMode: 'upi', saleDate: d(-4), lines: [{ productId: surf, quantityMilli: 2000 }, { productId: biscuits, quantityMilli: 6000 }] });
@@ -168,23 +171,22 @@ async function main() {
   const payments = app.get(PaymentsService);
   const promises = app.get(PromisesService);
   const acks = app.get(AcknowledgementsService);
-  let key = 0;
   const pay = (customerId: string, amountPaise: number, method: 'cash' | 'upi', paymentDate: string, externalReference?: string) =>
-    payments.create(ctx, createPaymentSchema.parse({ customerId, amountPaise, method, paymentDate, externalReference }), `seed-${++key}-${orgId}`);
+    payments.create(ctx, createPaymentSchema.parse({ customerId, amountPaise, method, paymentDate, externalReference }), seedKey());
 
   // Rahul: the PRD example, shifted to recent dates.
   const rahul = await customers.create(ctx, createCustomerSchema.parse({
     name: 'Rahul Sharma', phone: '+919876543210', customerType: 'individual', preferredLanguage: 'hi',
     contactConsent: true, openingBalancePaise: 50000, openingBalanceDate: d(-26),
-  }));
+  }), seedKey());
   await customers.setCreditLimits(ctx, rahul.id, { creditLimitPaise: 500000, maxOverdueDays: 30, maxOpenEntries: null });
-  const r1 = await udhaar.create(ctx, createUdhaarSchema.parse({ customerId: rahul.id, amountPaise: 85000, description: 'Grocery purchase', transactionDate: d(-25), dueDate: d(-11) }));
+  const r1 = await udhaar.create(ctx, createUdhaarSchema.parse({ customerId: rahul.id, amountPaise: 85000, description: 'Grocery purchase', transactionDate: d(-25), dueDate: d(-11) }), seedKey());
   await acks.staffRecord(ctx, r1.entry.id, 'Confirmed at the counter');
   await pay(rahul.id, 50000, 'cash', d(-21));
   await udhaar.create(ctx, createUdhaarSchema.parse({
     customerId: rahul.id, amountPaise: 40000, description: 'Grocery purchase', transactionDate: d(-17), dueDate: d(-3),
     items: [{ name: 'Basmati rice 5kg', quantity: '1', amountPaise: 32000 }, { name: 'Toor dal 1kg', quantity: '1', amountPaise: 8000 }],
-  }));
+  }), seedKey());
   await pay(rahul.id, 70000, 'upi', d(-11), 'UTR401122334455');
   await promises.create(ctx, createPromiseSchema.parse({ customerId: rahul.id, promisedAmountPaise: 55000, promisedDate: d(3) }));
 
@@ -192,25 +194,25 @@ async function main() {
   const priya = await customers.create(ctx, createCustomerSchema.parse({
     name: 'Priya Medical Hall', phone: '+919811122233', customerType: 'business', preferredLanguage: 'en',
     contactConsent: true, openingBalancePaise: 0,
-  }));
+  }), seedKey());
   await customers.setCreditLimits(ctx, priya.id, { creditLimitPaise: 2500000, maxOverdueDays: 45, maxOpenEntries: 10, paymentTermsDays: 30 });
-  await udhaar.create(ctx, createUdhaarSchema.parse({ customerId: priya.id, amountPaise: 1245000, description: 'Monthly supplies — invoice 1182', invoiceNumber: 'INV-1182', transactionDate: d(-40) }));
-  await udhaar.create(ctx, createUdhaarSchema.parse({ customerId: priya.id, amountPaise: 860050, description: 'Monthly supplies — invoice 1207', invoiceNumber: 'INV-1207', transactionDate: d(-9) }));
+  await udhaar.create(ctx, createUdhaarSchema.parse({ customerId: priya.id, amountPaise: 1245000, description: 'Monthly supplies — invoice 1182', invoiceNumber: 'INV-1182', transactionDate: d(-40) }), seedKey());
+  await udhaar.create(ctx, createUdhaarSchema.parse({ customerId: priya.id, amountPaise: 860050, description: 'Monthly supplies — invoice 1207', invoiceNumber: 'INV-1207', transactionDate: d(-9) }), seedKey());
   await pay(priya.id, 500000, 'upi', d(-5), 'UTR401199887766');
 
   // Sunita: small regular, fully settled.
-  const sunita = await customers.create(ctx, createCustomerSchema.parse({ name: 'Sunita Devi', customerType: 'individual', preferredLanguage: 'pa', contactConsent: false, openingBalancePaise: 0 }));
-  await udhaar.create(ctx, createUdhaarSchema.parse({ customerId: sunita.id, amountPaise: 23000, description: 'Milk and bread (weekly)', transactionDate: d(-6), dueDate: d(-1) }));
+  const sunita = await customers.create(ctx, createCustomerSchema.parse({ name: 'Sunita Devi', customerType: 'individual', preferredLanguage: 'pa', contactConsent: false, openingBalancePaise: 0 }), seedKey());
+  await udhaar.create(ctx, createUdhaarSchema.parse({ customerId: sunita.id, amountPaise: 23000, description: 'Milk and bread (weekly)', transactionDate: d(-6), dueDate: d(-1) }), seedKey());
   await pay(sunita.id, 23000, 'cash', d(-1));
 
   // Harpreet: no phone yet, overdue, missed promise.
-  const harpreet = await customers.create(ctx, createCustomerSchema.parse({ name: 'Harpreet Singh', customerType: 'individual', preferredLanguage: 'pa', contactConsent: false, openingBalancePaise: 0 }));
-  await udhaar.create(ctx, createUdhaarSchema.parse({ customerId: harpreet.id, amountPaise: 152500, description: 'Festival purchase — dry fruits', transactionDate: d(-20), dueDate: d(-10) }));
+  const harpreet = await customers.create(ctx, createCustomerSchema.parse({ name: 'Harpreet Singh', customerType: 'individual', preferredLanguage: 'pa', contactConsent: false, openingBalancePaise: 0 }), seedKey());
+  await udhaar.create(ctx, createUdhaarSchema.parse({ customerId: harpreet.id, amountPaise: 152500, description: 'Festival purchase — dry fruits', transactionDate: d(-20), dueDate: d(-10) }), seedKey());
   await promises.create(ctx, createPromiseSchema.parse({ customerId: harpreet.id, promisedAmountPaise: 100000, promisedDate: today }));
 
   // Today's activity.
-  const anita = await customers.create(ctx, createCustomerSchema.parse({ name: 'Anita Verma', phone: '+919700011122', customerType: 'individual', preferredLanguage: 'en', contactConsent: true, openingBalancePaise: 0 }));
-  await udhaar.create(ctx, createUdhaarSchema.parse({ customerId: anita.id, amountPaise: 64000, description: 'Grocery purchase', dueDate: d(7) }));
+  const anita = await customers.create(ctx, createCustomerSchema.parse({ name: 'Anita Verma', phone: '+919700011122', customerType: 'individual', preferredLanguage: 'en', contactConsent: true, openingBalancePaise: 0 }), seedKey());
+  await udhaar.create(ctx, createUdhaarSchema.parse({ customerId: anita.id, amountPaise: 64000, description: 'Grocery purchase', dueDate: d(7) }), seedKey());
 
   await seedMoneyOut(app, ctx);
   await seedSales(app, ctx);

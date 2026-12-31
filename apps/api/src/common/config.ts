@@ -13,7 +13,12 @@ export const envSchema = z.object({
   PUBLIC_APP_URL: z.string().url().default('http://localhost:3000'),
   JWT_ACCESS_SECRET: z.string().min(32, 'JWT_ACCESS_SECRET must be at least 32 characters'),
   COOKIE_SECURE: bool,
-  MESSAGING_PROVIDER: z.enum(['mock']).default('mock'),
+  /** SMS/WhatsApp: "none" (nothing is sent, the apps say so) or "mock" (development only; writes messages to the log). */
+  MESSAGING_PROVIDER: z.enum(['none', 'mock']).default('none'),
+  /** Email, e.g. smtps://user:password@smtp.example.com:465. Password resets and email confirmation need it. */
+  SMTP_URL: z.string().url().optional(),
+  /** Sender of emails, e.g. "FlowLedger <no-reply@example.com>". */
+  EMAIL_FROM: z.string().min(3).optional(),
   /** Shared secret for signed delivery webhooks. Unset = webhook endpoint disabled. */
   MESSAGING_WEBHOOK_SECRET: z.string().min(32).optional(),
   /** Server-side speech-to-text. "none" = not configured (device speech recognition can still be used). */
@@ -51,7 +56,8 @@ export const APP_CONFIG = Symbol('APP_CONFIG');
 
 /** Validate environment at boot; refuse to start on misconfiguration. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
-  const parsed = envSchema.safeParse(env);
+  // Deployment files pass unset options as empty strings: treat them as not set.
+  const parsed = envSchema.safeParse(Object.fromEntries(Object.entries(env).filter(([, v]) => v !== '')));
   if (!parsed.success) {
     const problems = parsed.error.issues.map((i) => `  ${i.path.join('.')}: ${i.message}`).join('\n');
     throw new Error(`Invalid environment configuration:\n${problems}`);
@@ -61,6 +67,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
   if (parsed.data.MFA_ENCRYPTION_KEY && Buffer.from(parsed.data.MFA_ENCRYPTION_KEY, 'base64').length !== 32) {
     throw new Error('MFA_ENCRYPTION_KEY must be 32 bytes, base64-encoded');
+  }
+  if (parsed.data.NODE_ENV === 'production' && parsed.data.MESSAGING_PROVIDER === 'mock') {
+    throw new Error('MESSAGING_PROVIDER=mock only pretends to send. Use "none" in production.');
+  }
+  if (parsed.data.NODE_ENV === 'production' && (!parsed.data.SMTP_URL || !parsed.data.EMAIL_FROM)) {
+    throw new Error('SMTP_URL and EMAIL_FROM must be set in production: without email nobody can reset a password');
   }
   if (parsed.data.NODE_ENV === 'production' && !parsed.data.COOKIE_SECURE) {
     throw new Error('COOKIE_SECURE must be true in production');

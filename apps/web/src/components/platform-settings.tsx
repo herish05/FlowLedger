@@ -6,8 +6,9 @@ import { LifeBuoy, ShieldAlert } from 'lucide-react';
 import { toast } from 'sonner';
 import { ABUSE_CATEGORIES, type SubscriptionDto, type SupportGrantDto } from '@flowledger/contracts';
 import { api, errorMessage } from '@/lib/api';
+import { serverText } from '@/lib/server-text';
 import { useOrg } from '@/lib/session';
-import { cn, dateTime, inr, todayLocal } from '@/lib/utils';
+import { cn, date, dateTime, inr, todayLocal } from '@/lib/utils';
 import { Badge } from './status';
 import { Button } from './ui/button';
 import { Dialog, DialogContent } from './ui/dialog';
@@ -70,7 +71,7 @@ export function SupportAccessCard() {
                 <p className="mt-1">“{g.reason}”</p>
                 <p className="mt-1 text-xs text-muted">
                   {g.requestedHours === 1 ? t('Asked {date} for 1 hour', { date: dateTime(g.createdAt) }) : t('Asked {date} for {n} hours', { date: dateTime(g.createdAt), n: g.requestedHours })}
-                  {g.status === 'approved' && g.expiresAt ? ` · ends ${dateTime(g.expiresAt)}` : ''}
+                  {g.status === 'approved' && g.expiresAt ? ` · ${t('ends {date}', { date: dateTime(g.expiresAt) })}` : ''}
                 </p>
               </div>
               <div className="flex shrink-0 gap-2">
@@ -124,7 +125,7 @@ function UsageBar({ label, used, limit }: { label: string; used: number; limit: 
     <div>
       <div className="flex justify-between text-sm">
         <span className="text-muted">{label}</span>
-        <span className="num font-medium">{used}{limit ? ` of ${limit}` : ' (no limit)'}</span>
+        <span className="num font-medium">{used}{limit ? ` / ${limit}` : ` (${t('no limit')})`}</span>
       </div>
       {limit ? (
         <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-navy-50" role="progressbar" aria-label={label} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
@@ -150,11 +151,11 @@ export function PlanCard() {
           <div className="flex flex-wrap items-end justify-between gap-2">
             <div>
               <p className="text-lg font-semibold">{s.plan.name}</p>
-              <p className="num text-sm text-muted">{s.plan.monthlyPricePaise ? `${inr(s.plan.monthlyPricePaise)} / month` : t('Free')}</p>
+              <p className="num text-sm text-muted">{s.plan.monthlyPricePaise ? t('{amount} / month', { amount: inr(s.plan.monthlyPricePaise) }) : t('Free')}</p>
             </div>
             <Badge tone={s.status === 'active' ? 'positive' : s.status === 'trial' ? 'info' : 'pending'}>
               {tx(STATUS_LABEL[s.status])}
-              {s.status === 'trial' && daysLeft !== null ? ` · ${daysLeft} day${daysLeft === 1 ? '' : 's'} left` : ''}
+              {s.status === 'trial' && daysLeft !== null ? ` · ${t('Days left: {n}', { n: daysLeft })}` : ''}
             </Badge>
           </div>
           <UsageBar label={t('Customers')} used={s.usage.customers} limit={s.plan.maxCustomers} />
@@ -164,12 +165,12 @@ export function PlanCard() {
               <p className="mb-1.5 text-sm text-muted">{t('Included')}</p>
               <ul className="flex flex-wrap gap-1.5">
                 {s.plan.features.map((f) => (
-                  <li key={f}><Badge tone="neutral">{f.replace(/_/g, ' ')}</Badge></li>
+                  <li key={f}><Badge tone="neutral">{serverText(f.replace(/_/g, ' '))}</Badge></li>
                 ))}
               </ul>
             </div>
           ) : null}
-          {s.currentPeriodEnd ? <p className="text-sm text-muted">Paid until {s.currentPeriodEnd}</p> : null}
+          {s.currentPeriodEnd ? <p className="text-sm text-muted">{t('Paid until {date}', { date: date(s.currentPeriodEnd) })}</p> : null}
           <p className="rounded-lg bg-canvas p-3 text-sm text-muted">
             {t('Online billing is not connected yet. To change plan, contact FlowLedger support.')}
           </p>

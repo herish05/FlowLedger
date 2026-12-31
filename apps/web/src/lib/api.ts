@@ -1,6 +1,7 @@
 'use client';
 
 import type { ErrorCode } from '@flowledger/contracts';
+import { t, tx } from './i18n/translate';
 
 export class ApiError extends Error {
   constructor(
@@ -112,7 +113,14 @@ function safeJson(text: string): unknown {
 }
 
 export function errorMessage(e: unknown): string {
-  if (e instanceof ApiError) return e.message;
+  if (e instanceof ApiError) {
+    // The answer to an earlier try was lost, but that try did reach the server and was saved.
+    if (e.code === 'IDEMPOTENCY_KEY_REUSED') {
+      return t('Your first try was already saved, before you made these changes. Close this and check the record before adding it again.');
+    }
+    if (e.code === 'NETWORK') return t('Cannot reach FlowLedger. Check your internet connection and try again.');
+    return tx(e.message);
+  }
   if (e instanceof Error) return e.message;
-  return 'Something went wrong';
+  return t('Something went wrong');
 }

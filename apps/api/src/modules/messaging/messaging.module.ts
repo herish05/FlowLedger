@@ -13,7 +13,7 @@ export const MESSAGING_PROVIDER = Symbol('MESSAGING_PROVIDER');
       useFactory: (config: AppConfig) => {
         const logger = new Logger('Messaging');
         // The mock provider logs message bodies (including OTPs) for local testing only.
-        return createMessagingProvider(config.MESSAGING_PROVIDER, config.NODE_ENV === 'development' ? (l) => logger.log(l) : undefined);
+        return createMessagingProvider(config, config.NODE_ENV === 'development' ? (l) => logger.log(l) : undefined);
       },
     },
   ],

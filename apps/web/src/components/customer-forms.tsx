@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import type { CustomerDetail, PromiseDto } from '@flowledger/contracts';
 import { api, ApiError, errorMessage } from '@/lib/api';
 import { useOrg } from '@/lib/session';
+import { useSubmitKey } from '@/lib/submit-key';
 import { addDays, inr, paiseToInput, rupeesToPaise } from '@/lib/utils';
 import { Button } from './ui/button';
 import { Field, Input, Select, Textarea } from './ui/input';
@@ -30,12 +31,14 @@ interface CustomerValues {
   contactConsent: boolean;
   remindersEnabled: boolean;
   openingBalance: string;
+  openingBalanceDueDate: string;
 }
 
 /** Create (name only is enough) or edit a customer. */
 export function CustomerForm({ existing, onSaved }: { existing?: CustomerDetail; onSaved: (c: CustomerDetail) => void }) {
   const { path, can } = useOrg();
   const qc = useQueryClient();
+  const submitKey = useSubmitKey();
   const [showMore, setShowMore] = React.useState(!!existing);
   const form = useForm<CustomerValues>({
     defaultValues: {
@@ -49,14 +52,16 @@ export function CustomerForm({ existing, onSaved }: { existing?: CustomerDetail;
       contactConsent: existing?.contactConsent ?? false,
       remindersEnabled: existing?.remindersEnabled ?? true,
       openingBalance: '',
+      openingBalanceDueDate: '',
     },
   });
   const save = useMutation({
     mutationFn: (body: object) =>
       existing
         ? api<CustomerDetail>(path(`customers/${existing.id}`), { method: 'PATCH', body })
-        : api<CustomerDetail>(path('customers'), { method: 'POST', body }),
+        : api<CustomerDetail>(path('customers'), { method: 'POST', body, headers: submitKey.headers() }),
     onSuccess: (c) => {
+      submitKey.renew();
       invalidateCustomer(qc, c.id);
       toast.success(existing ? t('Customer updated') : t('Added {name}', { name: c.name }));
       onSaved(c);
@@ -79,7 +84,10 @@ export function CustomerForm({ existing, onSaved }: { existing?: CustomerDetail;
       contactConsent: v.contactConsent,
     };
     if (existing) body.remindersEnabled = v.remindersEnabled;
-    else if (opening > 0) body.openingBalancePaise = opening;
+    else if (opening > 0) {
+      body.openingBalancePaise = opening;
+      body.openingBalanceDueDate = v.openingBalanceDueDate || undefined;
+    }
     try {
       await save.mutateAsync(body);
     } catch (e) {
@@ -102,7 +110,7 @@ export function CustomerForm({ existing, onSaved }: { existing?: CustomerDetail;
       </Field>
       {!showMore ? (
         <button type="button" className="self-start text-sm font-medium text-navy-700" onClick={() => setShowMore(true)}>
-          + Address, notes, opening balance…
+          + {t('Opening balance, address, notes…')}
         </button>
       ) : (
         <>
@@ -131,9 +139,16 @@ export function CustomerForm({ existing, onSaved }: { existing?: CustomerDetail;
             <Textarea id="c-notes" maxLength={1000} className="min-h-14" {...form.register('notes')} />
           </Field>
           {!existing && can('udhaar.create') ? (
+            <>
             <Field id="c-opening" label={t('Opening balance (already owed)')} optional hint={t('Carry over what they owe from your old register.')} error={errors.openingBalance?.message}>
               <Input id="c-opening" inputMode="decimal" placeholder="₹ 0" className="num" {...form.register('openingBalance')} />
             </Field>
+            {form.watch('openingBalance').trim() ? (
+              <Field id="c-opening-due" label={t('When should this be paid?')} optional hint={t('Without a date, the old balance is never shown as overdue.')} error={errors.openingBalanceDueDate?.message}>
+                <Input id="c-opening-due" type="date" {...form.register('openingBalanceDueDate')} />
+              </Field>
+            ) : null}
+            </>
           ) : null}
         </>
       )}
@@ -205,8 +220,8 @@ export function CreditLimitsForm({ customer, onSaved }: { customer: CustomerDeta
   return (
     <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
       <p className="text-sm text-muted">{t('Leave a field empty for no limit. What happens when a limit is crossed is set in Settings (warn, require approval, or block).')}</p>
-      <Field id="cl-limit" label={t('Maximum outstanding')} hint={`Current balance ${inr(customer.balancePaise)}`} error={errors.limit?.message}>
-        <Input id="cl-limit" inputMode="decimal" placeholder="₹ no limit" className="num" {...form.register('limit')} />
+      <Field id="cl-limit" label={t('Maximum outstanding')} hint={t('Current balance {amount}', { amount: inr(customer.balancePaise) })} error={errors.limit?.message}>
+        <Input id="cl-limit" inputMode="decimal" placeholder={t('₹ no limit')} className="num" {...form.register('limit')} />
       </Field>
       <div className="grid gap-4 sm:grid-cols-3">
         <Field id="cl-days" label={t('Max days overdue')} error={errors.maxOverdueDays?.message}>
@@ -283,7 +298,7 @@ export function PromiseForm({ initialCustomerId, onSaved }: { initialCustomerId?
       </Field>
       <p className="text-xs text-muted">{t('If it isn’t paid by this date, you’ll see it as missed. A missed promise is a reminder to follow up, nothing more.')}</p>
       {errors.root ? <p role="alert" className="rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{errors.root.message}</p> : null}
-      <Button type="submit" loading={save.isPending}>
+      <Button type="submit" loading={save.isPending || (prefill.isLoading && !customer)}>
         {t('Save promise')}
       </Button>
     </form>

@@ -13,7 +13,7 @@ import { Badge } from './status';
 import { Button } from './ui/button';
 import { Field, Input, Select } from './ui/input';
 import { Card, CardHeader, ErrorPanel, SkeletonRows } from './ui/misc';
-import { t } from '@/lib/i18n/translate';
+import { t, tx } from '@/lib/i18n/translate';
 
 const LEVEL: Record<CreditUtilizationDto['level'], { tone: 'positive' | 'pending' | 'danger' | 'neutral'; bar: string }> = {
   no_limit: { tone: 'neutral', bar: 'bg-navy-600' },
@@ -47,7 +47,7 @@ export function UtilizationBar({ u, warnPct, nearPct }: { u: CreditUtilizationDt
         <span className="absolute inset-y-0 w-px bg-ink/30" style={{ left: `${nearPct}%` }} aria-hidden />
       </div>
       <p className="mt-1 text-xs text-muted">
-        Markers at {warnPct}% (approaching) and {nearPct}% (near limit). Change these in Settings.
+        {t('Markers at {warn}% (approaching) and {near}% (near limit). Change these in Settings.', { warn: warnPct, near: nearPct })}
       </p>
     </div>
   );
@@ -118,7 +118,7 @@ export function CreditTab({ customer, onEditLimits }: { customer: CustomerDetail
               {o.utilization.availableCreditPaise === null
                 ? '—'
                 : o.utilization.availableCreditPaise < 0
-                  ? `${inr(-o.utilization.availableCreditPaise)} over`
+                  ? t('{amount} over', { amount: inr(-o.utilization.availableCreditPaise) })
                   : inr(o.utilization.availableCreditPaise)}
             </dd>
           </div>
@@ -139,7 +139,7 @@ export function CreditTab({ customer, onEditLimits }: { customer: CustomerDetail
           </div>
           <div>
             <dt className="text-xs text-muted">{t('Payment terms')}</dt>
-            <dd className="mt-0.5 font-semibold">{o.paymentTermsDays === null ? t('Business default') : `${o.paymentTermsDays} days`}</dd>
+            <dd className="mt-0.5 font-semibold">{o.paymentTermsDays === null ? t('Business default') : t('{n} days', { n: o.paymentTermsDays })}</dd>
           </div>
           {o.oldestOutstanding ? (
             <div className="col-span-2">
@@ -297,9 +297,9 @@ export function ReminderSettingsForm({ customer }: { customer: CustomerDetail })
         <div className="grid gap-4 sm:grid-cols-2">
           <Field id="rem-channel" label={t('Channel')}>
             <Select id="rem-channel" value={channel} onChange={(e) => setChannel(e.target.value)}>
-              <option value="">Business default{settings ? ` (${REMINDER_CHANNEL_LABELS[settings.reminderChannel]})` : ''}</option>
+              <option value="">{t('Business default')}{settings ? ` (${tx(REMINDER_CHANNEL_LABELS[settings.reminderChannel])})` : ''}</option>
               {REMINDER_CHANNELS.map((c) => (
-                <option key={c} value={c}>{REMINDER_CHANNEL_LABELS[c]}</option>
+                <option key={c} value={c}>{tx(REMINDER_CHANNEL_LABELS[c])}</option>
               ))}
             </Select>
           </Field>
@@ -316,7 +316,7 @@ export function ReminderSettingsForm({ customer }: { customer: CustomerDetail })
           <legend className="text-sm font-medium">{t('Schedule')}</legend>
           <label className="mt-2 flex min-h-11 items-center gap-3 text-sm">
             <input type="radio" name="rem-schedule" className="size-5 accent-navy-900" checked={useDefault} onChange={() => setUseDefault(true)} />
-            <span>Business default{defaultText ? <span className="text-muted"> · {defaultText}</span> : null}</span>
+            <span>{t('Business default')}{defaultText ? <span className="text-muted"> · {defaultText}</span> : null}</span>
           </label>
           <label className="flex min-h-11 items-center gap-3 text-sm">
             <input type="radio" name="rem-schedule" className="size-5 accent-navy-900" checked={!useDefault} onChange={() => setUseDefault(false)} />

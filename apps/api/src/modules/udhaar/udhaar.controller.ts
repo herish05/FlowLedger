@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   correctUdhaarSchema,
   createUdhaarSchema,
@@ -7,6 +8,7 @@ import {
   uuid,
 } from '@flowledger/contracts';
 import { z } from 'zod';
+import { markReplay, requireIdempotencyKey } from '../../common/idempotency';
 import { Ctx, parse, RequirePermission, type OrgContext } from '../../common/request-context';
 import { UdhaarService } from './udhaar.service';
 
@@ -31,8 +33,9 @@ export class UdhaarController {
 
   @Post()
   @RequirePermission('udhaar.create')
-  create(@Ctx() ctx: OrgContext, @Body() body: unknown) {
-    return this.udhaar.create(ctx, parse(createUdhaarSchema, body));
+  /** Requires `Idempotency-Key`: a resend after a lost reply must never double the debt. */
+  async create(@Ctx() ctx: OrgContext, @Body() body: unknown, @Headers('idempotency-key') key: string | undefined, @Res({ passthrough: true }) res: Response) {
+    return markReplay(res, await this.udhaar.create(ctx, parse(createUdhaarSchema, body), requireIdempotencyKey(key)));
   }
 
   @Get(':id')

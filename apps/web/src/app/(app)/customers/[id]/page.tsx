@@ -4,7 +4,7 @@ import * as React from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Archive, ArrowLeft, CalendarClock, Download, Gauge, Lock, MessageSquareText, MoreHorizontal, Pencil, Phone, Plus, Wallet } from 'lucide-react';
+import { Archive, ArrowLeft, BadgePercent, CalendarClock, Download, Gauge, Lock, MessageSquareText, MoreHorizontal, Pencil, Phone, Plus, Undo2, Wallet } from 'lucide-react';
 import { toast } from 'sonner';
 import type {
   CustomerDetail,
@@ -16,6 +16,7 @@ import type {
   StatementResponse,
 } from '@flowledger/contracts';
 import { api, errorMessage } from '@/lib/api';
+import { DiscountForm, RefundForm, UndoDialog, undoTargetOf, type UndoTarget } from '@/components/corrections';
 import { useOrg } from '@/lib/session';
 import { cn, date, dateTime, DISPUTE_REASON_LABELS, disputeSubject, inr, METHOD_LABELS } from '@/lib/utils';
 import { CreditLimitsForm, CustomerForm } from '@/components/customer-forms';
@@ -31,7 +32,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Card, CardHeader, EmptyState, ErrorPanel, Skeleton, SkeletonRows } from '@/components/ui/misc';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { CustomerTrustTab } from '@/components/trust';
-import { t } from '@/lib/i18n/translate';
+import { t, tx } from '@/lib/i18n/translate';
 
 export default function CustomerPage() {
   const { id } = useParams<{ id: string }>();
@@ -42,6 +43,7 @@ export default function CustomerPage() {
   const [edit, setEdit] = React.useState(false);
   const [limits, setLimits] = React.useState(false);
   const [archive, setArchive] = React.useState(false);
+  const [money, setMoney] = React.useState<'discount' | 'refund' | null>(null);
   const [drafting, setDrafting] = React.useState(false);
   const q = useQuery({ queryKey: ['customer', id], queryFn: () => api<CustomerDetail>(path(`customers/${id}`)) });
   const archiveM = useMutation({
@@ -84,7 +86,7 @@ export default function CustomerPage() {
               ) : (
                 <span>{t('No phone number')}</span>
               )}
-              {c.customerReference ? <span>Code {c.customerReference}</span> : null}
+              {c.customerReference ? <span>{t('Code {code}', { code: c.customerReference })}</span> : null}
               {c.customerType === 'business' ? <span>{t('Business')}</span> : null}
             </p>
           </div>
@@ -114,6 +116,16 @@ export default function CustomerPage() {
                 {can('promises.write') ? (
                   <DropdownMenuItem onSelect={() => openPromise(c.id)}>
                     <CalendarClock /> {t('Add payment promise')}
+                  </DropdownMenuItem>
+                ) : null}
+                {can('payments.waive') && c.balancePaise > 0 ? (
+                  <DropdownMenuItem onSelect={() => setMoney('discount')}>
+                    <BadgePercent /> {t('Give discount')}
+                  </DropdownMenuItem>
+                ) : null}
+                {can('payments.correct') && c.balancePaise < 0 ? (
+                  <DropdownMenuItem onSelect={() => setMoney('refund')}>
+                    <Undo2 /> {t('Return advance')}
                   </DropdownMenuItem>
                 ) : null}
                 {can('customers.write') ? (
@@ -146,7 +158,7 @@ export default function CustomerPage() {
           <div>
             <p className="text-[13px] font-medium text-muted">{t('Overdue')}</p>
             <p className={cn('num mt-1 text-xl font-semibold', c.overduePaise > 0 ? 'text-danger' : 'text-ink')}>{inr(c.overduePaise)}</p>
-            {c.totals.oldestOverdueDays > 0 ? <p className="text-xs text-danger">oldest {c.totals.oldestOverdueDays} days late</p> : null}
+            {c.totals.oldestOverdueDays > 0 ? <p className="text-xs text-danger">{t('oldest {n} days late', { n: c.totals.oldestOverdueDays })}</p> : null}
           </div>
           <div>
             <p className="text-[13px] font-medium text-muted">{t('Credit limit')}</p>
@@ -176,7 +188,7 @@ export default function CustomerPage() {
           <div>{t('Total paid')} <span className="num font-medium text-ink">{inr(c.totals.totalPaymentsPaise)}</span></div>
           <div>{t('Last payment')} <span className="font-medium text-ink">{date(c.lastPaymentDate)}</span></div>
           {c.pendingAcknowledgements ? <div><span className="font-medium text-pending">{c.pendingAcknowledgements}</span> {t('not acknowledged')}</div> : null}
-          {c.openDisputes ? <div><span className="font-medium text-danger">{c.openDisputes}</span> open {c.openDisputes === 1 ? 'dispute' : 'disputes'}</div> : null}
+          {c.openDisputes ? <div><span className="font-medium text-danger">{t('Open disputes: {n}', { n: c.openDisputes })}</span></div> : null}
         </dl>
       </Card>
 
@@ -205,8 +217,19 @@ export default function CustomerPage() {
         <TabsContent value="insights" className="mt-4"><Insights c={c} /></TabsContent>
       </Tabs>
 
+      <Dialog open={!!money} onOpenChange={(o) => !o && setMoney(null)}>
+        {money === 'discount' ? (
+          <DialogContent title={t('Give discount')} description={t('Give up part of the balance. It is not counted as money received.')}>
+            <DiscountForm customer={c} onDone={() => setMoney(null)} />
+          </DialogContent>
+        ) : money === 'refund' ? (
+          <DialogContent title={t('Return advance')} description={c.name}>
+            <RefundForm customer={c} onDone={() => setMoney(null)} />
+          </DialogContent>
+        ) : null}
+      </Dialog>
       <Dialog open={drafting} onOpenChange={setDrafting}>
-        <DialogContent title={`Reminder for ${c.name}`} description={t('A polite message using the figures in your ledger.')}>
+        <DialogContent title={t('Reminder for {name}', { name: c.name })} description={t('A polite message using the figures in your ledger.')}>
           {drafting ? <CollectionDraft customerId={c.id} phone={c.phone} defaultLanguage={c.preferredLanguage} /> : null}
         </DialogContent>
       </Dialog>
@@ -219,7 +242,7 @@ export default function CustomerPage() {
       <ConfirmDialog
         open={archive}
         onOpenChange={setArchive}
-        title={`Archive ${c.name}?`}
+        title={t('Archive {name}?', { name: c.name })}
         description={t('They will be hidden from your customer list. Their history stays in your records.')}
         confirmLabel={t('Archive')}
         loading={archiveM.isPending}
@@ -236,7 +259,7 @@ function Statement({ customerId }: { customerId: string }) {
   if (!q.data) return <Card><SkeletonRows /></Card>;
   const rows = [...q.data.rows].reverse();
   if (!rows.length) return <Card><EmptyState title={t('No entries yet')} description={t('Udhaar and payments for this customer will appear here.')} /></Card>;
-  const href = (r: StatementResponse['rows'][number]) => (r.kind === 'payment' ? null : `/udhaar/${r.id}`);
+  const href = (r: StatementResponse['rows'][number]) => (r.source === 'payment' ? null : `/udhaar/${r.id}`);
   return (
     <Card>
       <table className="hidden w-full text-sm md:table">
@@ -305,8 +328,9 @@ function Statement({ customerId }: { customerId: string }) {
 }
 
 function Payments({ customerId }: { customerId: string }) {
-  const { path } = useOrg();
-  const q = useQuery({ queryKey: ['payments', 'customer', customerId], queryFn: () => api<Paginated<PaymentDto>>(path('payments'), { query: { customerId, pageSize: 100 } }) });
+  const { path, can } = useOrg();
+  const [undo, setUndo] = React.useState<UndoTarget | null>(null);
+  const q = useQuery({ queryKey: ['payments', 'customer', customerId], queryFn: () => api<Paginated<PaymentDto>>(path('payments'), { query: { customerId, includeAdjustments: true, pageSize: 100 } }) });
   if (q.error) return <ErrorPanel message={errorMessage(q.error)} />;
   if (!q.data) return <Card><SkeletonRows rows={3} /></Card>;
   if (!q.data.items.length) return <Card><EmptyState title={t('No payments yet')} /></Card>;
@@ -317,24 +341,32 @@ function Payments({ customerId }: { customerId: string }) {
           <li key={p.id} className="px-5 py-3">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="font-medium">{METHOD_LABELS[p.method]} · {p.reference}</p>
-                <p className="text-xs text-muted">{date(p.paymentDate)}{p.externalReference ? ` · ref ${p.externalReference}` : ''}</p>
+                <p className="font-medium">{tx(METHOD_LABELS[p.method])} · {p.reference}</p>
+                <p className="text-xs text-muted">{date(p.paymentDate)}{p.externalReference ? ` · ${p.externalReference}` : ''}</p>
               </div>
               <div className="flex items-center gap-1">
-                <p className="num font-semibold text-positive">{inr(p.amountPaise)}</p>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  aria-label={t('Download receipt {ref}', { ref: p.reference })}
-                  onClick={() => downloadFile(path(`payments/${p.id}/receipt`), `receipt-${p.reference}.pdf`).catch((e) => toast.error(errorMessage(e)))}
-                >
-                  <Download />
-                </Button>
+                <p className={cn('num font-semibold', p.reversal ? 'text-muted line-through' : 'text-positive')}>{inr(p.amountPaise)}</p>
+                {!p.reversal && p.method !== 'waiver' && p.method !== 'credit_note' ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={t('Download receipt {ref}', { ref: p.reference })}
+                    onClick={() => downloadFile(path(`payments/${p.id}/receipt`), `receipt-${p.reference}.pdf`).catch((e) => toast.error(errorMessage(e)))}
+                  >
+                    <Download />
+                  </Button>
+                ) : null}
+                {!p.reversal && p.method !== 'credit_note' && can('payments.correct') ? (
+                  <Button variant="ghost" size="sm" aria-label={t('Undo {ref}', { ref: p.reference })} onClick={() => setUndo(undoTargetOf(p))}>
+                    <Undo2 />
+                  </Button>
+                ) : null}
               </div>
             </div>
+            {p.reversal ? <p className="mt-1 text-xs text-muted">{t('Undone')}: {p.reversal.reason}</p> : null}
             {p.allocations.length ? (
               <p className="mt-1 text-xs text-muted">
-                Applied to:{' '}
+                {t('Applied to')}:{' '}
                 {p.allocations.map((a, i) => (
                   <span key={a.id} className={a.voidedAt ? 'line-through' : ''}>
                     {i ? ', ' : ''}
@@ -343,10 +375,11 @@ function Payments({ customerId }: { customerId: string }) {
                 ))}
               </p>
             ) : null}
-            {p.unappliedPaise ? <p className="num mt-1 text-xs text-info">{inr(p.unappliedPaise)} held as advance</p> : null}
+            {p.unappliedPaise ? <p className="num mt-1 text-xs text-info">{t('{amount} held as advance', { amount: inr(p.unappliedPaise) })}</p> : null}
           </li>
         ))}
       </ul>
+      <UndoDialog target={undo} onClose={() => setUndo(null)} />
     </Card>
   );
 }
@@ -374,7 +407,7 @@ function Promises({ customerId }: { customerId: string }) {
           <li key={p.id} className="flex items-center justify-between gap-3 px-5 py-3">
             <div>
               <p className="num font-medium">{inr(p.promisedAmountPaise)} by {date(p.promisedDate)}</p>
-              <p className="num text-xs text-muted">Paid towards it: {inr(p.paidTowardsPaise)}{p.notes ? ` · ${p.notes}` : ''}</p>
+              <p className="num text-xs text-muted">{t('Paid towards it: {amount}', { amount: inr(p.paidTowardsPaise) })}{p.notes ? ` · ${p.notes}` : ''}</p>
             </div>
             <PromiseBadge status={p.status} />
           </li>
@@ -424,7 +457,7 @@ function CustomerStatements({ customer }: { customer: CustomerDetail }) {
         <StatementsList customerId={customer.id} onOpen={setOpen} />
       </div>
       <Dialog open={generating} onOpenChange={setGenerating}>
-        <DialogContent title={`Statement for ${customer.name}`} description={t('Opening balance, every entry in the period and the closing balance.')}>
+        <DialogContent title={t('Statement for {name}', { name: customer.name })} description={t('Opening balance, every entry in the period and the closing balance.')}>
           {generating ? (
             <GenerateStatementForm
               customer={{ id: customer.id, name: customer.name, phone: customer.phone, balancePaise: customer.balancePaise }}
@@ -498,7 +531,7 @@ function Insights({ c }: { c: CustomerDetail }) {
       <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
         <div>
           <dt className="text-xs text-muted">{t('Average delay')}</dt>
-          <dd className="num mt-1 text-xl font-semibold">{b.averageDelayDays === null ? '—' : `${b.averageDelayDays} days`}</dd>
+          <dd className="num mt-1 text-xl font-semibold">{b.averageDelayDays === null ? '—' : t('{n} days', { n: b.averageDelayDays })}</dd>
         </div>
         <div>
           <dt className="text-xs text-muted">{t('Paid on time / late')}</dt>

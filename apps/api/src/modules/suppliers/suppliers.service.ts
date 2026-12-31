@@ -120,7 +120,7 @@ export class SuppliersService {
         .where(and(eq(purchases.orgId, ctx.orgId), eq(purchases.supplierId, id)));
       const [paid] = await tx
         .select({
-          total: sql<string>`coalesce(sum(${supplierPayments.amountPaise}), 0)`,
+          total: sql<string>`coalesce(sum(${supplierPayments.amountPaise}) filter (where ${supplierPayments.reversedAt} is null), 0)`,
           unapplied: sql<string>`coalesce(sum(${supplierPayments.unappliedPaise}), 0)`,
         })
         .from(supplierPayments)
@@ -212,7 +212,7 @@ export class SuppliersService {
           createdAt: b.createdAt.toISOString(),
           reference: b.reference,
           description: b.billNumber ? `${b.description} (bill ${b.billNumber})` : b.description,
-          billed: b.kind === 'bill' ? b.amountPaise : 0,
+          billed: b.kind === 'reversal' ? 0 : b.amountPaise,
           paid: b.kind === 'reversal' ? b.amountPaise : 0,
           reversed: b.status === 'reversed',
         })),
@@ -225,7 +225,7 @@ export class SuppliersService {
           description: `${p.method.replace('_', ' ').toUpperCase()} payment${p.externalReference ? ` (ref ${p.externalReference})` : ''}`,
           billed: 0,
           paid: p.amountPaise,
-          reversed: false,
+          reversed: p.reversedAt !== null,
         })),
       ].sort((a, b) => compareLocalDates(a.date, b.date) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
       let balance: Paise = 0;
